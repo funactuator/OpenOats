@@ -4,7 +4,7 @@ import AVFoundation
 /// System track. The tracks themselves are only read. It isn't named like a track, so Processing and the Drive copy
 /// leave it alone, and Delete removes it with the folder.
 public enum CleanAudio {
-    public static let fileName = "mic-clean.m4a"
+    public static let fileName = "mic-clean-2.m4a"
     private static let block = 320 // 20 ms, for levels
     private static let peakLimit: Float = 0.89
     private static let rate = Int(TrackAudio.sampleRate)
@@ -24,7 +24,7 @@ public enum CleanAudio {
     public static func make(mic: URL, system: URL, canceller: some EchoCanceller) throws -> URL {
         let destination = url(besides: mic)
         if FileManager.default.fileExists(atPath: destination.path) { return destination }
-        let partial = destination.deletingLastPathComponent().appendingPathComponent("mic-clean.partial.m4a")
+        let partial = destination.deletingLastPathComponent().appendingPathComponent("mic-clean-2.partial.m4a")
         try write(mic: mic, system: system, to: partial, canceller: canceller)
         try FileManager.default.moveItem(at: partial, to: destination)
         return destination
@@ -69,6 +69,9 @@ public enum CleanAudio {
         let hop = LocalVQE.hop
         let micReader = try Reader(mic), systemReader = try Reader(system)
         var m = [Float](repeating: 0, count: hop), s = m, out = m
+        // The canceller cuts into the user's voice, so it is only heard while the far side talks. `held` is the
+        // mic block that matches its output (one hop late); `mix` is how much of the canceller is in use.
+        var held = m, mix: Float = 1
         let buffer = AVAudioPCMBuffer(pcmFormat: TrackAudio.format, frameCapacity: AVAudioFrameCount(hop))!
         let boost = pow(10, levels.gain / 20)
         // Boost speech only: quiet output and leftover echo (well under the user's own level) stay as they are.
@@ -83,11 +86,18 @@ public enum CleanAudio {
                 try canceller.process(mic: m, reference: s, out: &out)
             }
             // The canceller is one hop late, so its first output is dropped.
-            if !started { started = true; if remaining == 0 { break }; continue }
+            if !started { started = true; held = m; if remaining == 0 { break }; continue }
             let n = min(hop, remaining)
             if n == 0 { break }
-            let power = meanSquare(out)
             let far = levels.farNear.isEmpty ? false : levels.farNear[min(levels.farNear.count - 1, position / block)]
+            let wanted: Float = far ? 1 : 0
+            for i in 0..<hop {
+                let w = mix + (wanted - mix) * Float(i + 1) / Float(hop)
+                out[i] = out[i] * w + held[i] * (1 - w)
+            }
+            mix = wanted
+            held = m
+            let power = meanSquare(out)
             // While the far side talks there is no hold and the boost drops fast, so leftover echo isn't raised.
             if power > (far ? overFar : speech) { hold = rate / 5 / hop } else { hold = far ? 0 : hold - 1 }
             var next = hold > 0 ? min(boost, gain * 1.6) : max(1, gain * (far ? 0.4 : 0.9))
