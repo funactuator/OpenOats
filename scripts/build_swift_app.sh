@@ -108,6 +108,16 @@ else
   echo "Warning: Sparkle.framework not found in build artifacts"
 fi
 
+# The echo canceller for playback. Without it the app plays the tracks as recorded.
+if "$ROOT_DIR/scripts/build_localvqe.sh"; then
+  VQE="$SWIFT_DIR/Vendor/localvqe"
+  cp "$VQE/liblocalvqe.dylib" "$APP_DIR/Contents/Frameworks/"
+  cp "$VQE"/*.gguf "$VQE/LocalVQE-LICENSE" "$VQE/ggml-LICENSE" "$APP_DIR/Contents/Resources/"
+  echo "LocalVQE copied"
+else
+  echo "Warning: LocalVQE didn't build; meeting audio will play without echo removal"
+fi
+
 # Copy SPM resource bundles (needed by swift-transformers for tokenizer fallback configs)
 COPIED_BUNDLES=0
 while IFS= read -r -d '' bundle; do
@@ -171,6 +181,10 @@ else
       # Sign the framework dylib, then the framework bundle
       codesign --force --options runtime --sign "$CODESIGN_IDENTITY" --timestamp "$SPARKLE_FW_BUNDLE/Versions/B/Sparkle"
       codesign --force --options runtime --sign "$CODESIGN_IDENTITY" --timestamp "$SPARKLE_FW_BUNDLE"
+    fi
+
+    if [[ -f "$APP_DIR/Contents/Frameworks/liblocalvqe.dylib" ]]; then
+      codesign --force --options runtime --sign "$CODESIGN_IDENTITY" --timestamp "$APP_DIR/Contents/Frameworks/liblocalvqe.dylib"
     fi
 
     # Sign the Processing child (no entitlements: it never touches the mic or the Keychain)

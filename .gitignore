@@ -28,3 +28,6 @@ docs/superpowers/
 # Demo knowledge bases
 demo-kb/
 demo-kb-investor/
+
+# Built by scripts/build_localvqe.sh
+OpenOats/Vendor/

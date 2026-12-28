@@ -11,6 +11,8 @@ final class MeetingPlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var time: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
+    /// True while the echo-free Mic track is being made; the tracks as recorded play meanwhile.
+    @Published private(set) var cleaning = false
     @Published var rate: Float = 1 {
         didSet {
             player?.defaultRate = rate
@@ -21,16 +23,39 @@ final class MeetingPlayer: ObservableObject {
     private var player: AVPlayer?
     private var observer: Any?
     private var urls: [URL] = []
+    private var usingClean = false
 
-    /// Does nothing for the files already loaded, so a Rename doesn't stop playback.
+    /// Does nothing for the files already loaded, so a Rename doesn't stop playback. Plays the Mic track without
+    /// the far side's echo, making that copy first if need be; on failure the tracks stay as recorded.
     func load(_ files: [URL]) async {
-        guard files != urls else { return }
-        unload()
-        guard !files.isEmpty, let composition = try? await TrackAudio.composition(of: files), !Task.isCancelled else { return }
-        urls = files
+        if files != urls {
+            unload()
+            guard !files.isEmpty, await open(files), !Task.isCancelled else { return }
+            urls = files
+        }
+        guard let pair = CleanAudio.pair(in: files), !usingClean else { return }
+        cleaning = true
+        let clean = await AudioCleaner.shared.clean(files)
+        guard !Task.isCancelled, urls == files else { return }
+        cleaning = false
+        guard let clean else { return }
+        let resume = playing, position = time
+        guard await open(files.map { $0 == pair.mic ? clean : $0 }), urls == files else { return }
+        usingClean = true
+        seek(to: position)
+        if resume { play() }
+    }
+
+    /// Replaces what is playing with these files.
+    private func open(_ files: [URL]) async -> Bool {
+        guard let composition = try? await TrackAudio.composition(of: files), !Task.isCancelled else { return false }
         duration = composition.duration.seconds
         let item = AVPlayerItem(asset: composition)
         item.audioTimePitchAlgorithm = .timeDomain
+        if let player {
+            player.replaceCurrentItem(with: item)
+            return true
+        }
         let player = AVPlayer(playerItem: item)
         player.defaultRate = rate
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] now in
@@ -42,6 +67,7 @@ final class MeetingPlayer: ObservableObject {
         }
         self.player = player
         ready = true
+        return true
     }
 
     /// Releases the audio files.
@@ -52,6 +78,8 @@ final class MeetingPlayer: ObservableObject {
         player?.replaceCurrentItem(with: nil)
         player = nil
         urls = []
+        usingClean = false
+        cleaning = false
         time = 0
         ready = false
     }
@@ -105,6 +133,10 @@ struct PlayerBar: View {
             }
             .controlSize(.small).tint(Theme.accent).accessibilityLabel("Position")
             Text(MeetingPlayer.clock(player.duration))
+            if player.cleaning {
+                ProgressView().controlSize(.mini).accessibilityHidden(true)
+                Text("Cleaning audio…").help("Removing echo. You can play the recording as it is meanwhile.")
+            }
             Menu(Self.label(player.rate)) {
                 Picker("Speed", selection: $player.rate) {
                     ForEach(MeetingPlayer.rates, id: \.self) { Text(Self.label($0)).tag($0) }
