@@ -15,6 +15,28 @@ public enum TrackAudio {
         return Double(file.length) / file.processingFormat.sampleRate
     }
 
+    /// All tracks laid over each other from time zero, so Mic and System play together.
+    public static func composition(of urls: [URL]) async throws -> sending AVMutableComposition {
+        let composition = AVMutableComposition()
+        for url in urls {
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            for source in try await asset.loadTracks(withMediaType: .audio) {
+                let range = try await source.load(.timeRange)
+                let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+                try track?.insertTimeRange(range, of: source, at: .zero)
+            }
+        }
+        guard !composition.tracks.isEmpty else { throw ProcessingError.noTracks }
+        return composition
+    }
+
+    /// A Transcript timestamp (`HH:MM:SS`) as seconds from the start of the tracks.
+    public static func seconds(timestamp: String) -> TimeInterval? {
+        let parts = timestamp.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count == 3, let h = parts[0], let m = parts[1], let s = parts[2] else { return nil }
+        return TimeInterval(h * 3600 + m * 60 + s)
+    }
+
     /// The whole track as 16 kHz mono Float samples, for backends that take samples.
     public static func samples(of url: URL) throws -> [Float] {
         var out: [Float] = []

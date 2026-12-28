@@ -15,6 +15,11 @@ public struct MeetingEntry: Identifiable, Sendable, Equatable {
 
     /// Mic, System or mixed track files kept in the Meeting folder.
     public var audioFiles: [URL] { folder.map { f in Track.allCases.flatMap { f.trackFiles($0) } } ?? [] }
+    /// The files the window can play: none while recording or Processing, or while any track is still raw `.pcm`.
+    public var playableAudio: [URL] {
+        let files = isBusy ? [] : audioFiles
+        return files.contains { $0.pathExtension == "pcm" } ? [] : files
+    }
     /// The duration in whole minutes, as the Meeting file's `duration` field gives it.
     public var minutes: Int? { duration.map(MeetingFileWriter.minutes) }
     /// Rename, Delete and Re-process wait until recording and Processing are over.

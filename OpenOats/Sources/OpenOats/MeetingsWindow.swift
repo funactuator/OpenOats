@@ -304,6 +304,7 @@ struct MeetingDetail<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
     /// The Meeting file, read once per file and state change rather than on every render.
     @State private var file: MeetingFileView?
+    @StateObject private var player = MeetingPlayer()
     @State private var draft = ""
     @State private var copied = false
     @FocusState private var titleFocused: Bool
@@ -315,7 +316,8 @@ struct MeetingDetail<Actions: View>: View {
                 header.padding(.bottom, Theme.s5)
                 if showsCalendarTip { calendarTip.padding(.bottom, Theme.s5).transition(.opacity) }
                 banner
-                if let file {
+                if var file {
+                    let _ = file.seek = player.ready ? { player.play(from: $0) } : nil
                     file.transition(.opacity)
                 } else {
                     placeholder.frame(maxWidth: .infinity).padding(.top, Theme.s7).transition(.opacity)
@@ -327,11 +329,21 @@ struct MeetingDetail<Actions: View>: View {
         }
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06)], startPoint: .top, endPoint: .bottom)
             .padding(.top, -4))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if player.ready { PlayerBar(player: player, spaceToggles: !renaming) }
+        }
         .overlay(alignment: .topTrailing) { toolbar.padding(.top, Theme.s3).padding(.trailing, Theme.s4) }
         .animation(Theme.gentle, value: entry.state)
         .animation(Theme.gentle, value: file == nil)
         .task(id: entry) {
             file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map { MeetingFileView(markdown: $0, title: entry.title) }
+        }
+        .task(id: entry) { await player.load(entry.playableAudio) }
+        .onDisappear { player.unload() }
+        // A closed window keeps its views alive, so stop playback here.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            let window = note.object as? NSWindow
+            if window?.identifier?.rawValue.hasPrefix(AppActions.mainWindowID) == true || window?.title == "OpenOats" { player.pause() }
         }
         .onChange(of: renaming, initial: true) { _, on in
             guard on else { return }

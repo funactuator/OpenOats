@@ -11,6 +11,8 @@ struct MeetingFileView: View {
     }
 
     let blocks: [Block]
+    /// Plays the audio from a turn's time; nil without audio.
+    var seek: ((TimeInterval) -> Void)?
 
     init(markdown: String, title: String) {
         blocks = Self.parse(markdown).filter { $0 != .heading(1, title) }
@@ -83,9 +85,7 @@ struct MeetingFileView: View {
             .padding(.top, first ? 0 : Theme.s6).padding(.bottom, Theme.s1)
         case let .turn(time, speaker, text, continued):
             HStack(alignment: .firstTextBaseline, spacing: Theme.s4) {
-                Text(Self.shortTime(time)).font(Theme.mono).monospacedDigit().foregroundStyle(Theme.ink3)
-                    .frame(width: 52, alignment: .leading)
-                    .accessibilityLabel("At \(time)")
+                timestamp(time).frame(width: 52, alignment: .leading)
                 VStack(alignment: .leading, spacing: Theme.s1) {
                     if let speaker, !continued {
                         Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Self.color(speaker))
@@ -95,6 +95,17 @@ struct MeetingFileView: View {
             }
             .padding(.top, continued ? Theme.s2 : Theme.s5)
             .accessibilityElement(children: .contain)
+        }
+    }
+
+    @ViewBuilder private func timestamp(_ time: String) -> some View {
+        let label = Text(Self.shortTime(time)).font(Theme.mono).monospacedDigit().foregroundStyle(Theme.ink3)
+        if let seek, let seconds = TrackAudio.seconds(timestamp: time) {
+            Button { seek(seconds) } label: { label }
+                .buttonStyle(.plain)
+                .help("Play from here").accessibilityLabel("Play from \(time)")
+        } else {
+            label.accessibilityLabel("At \(time)")
         }
     }
 
