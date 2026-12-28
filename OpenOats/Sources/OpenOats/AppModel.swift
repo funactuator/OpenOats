@@ -124,7 +124,14 @@ final class AppModel: ObservableObject {
             guard !settings.load().ignoredCallApps.contains(call.id), !calls.contains(call) else { return }
             calls.append(call)
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
-            if recorder == nil { CallPrompt.post(call) }
+            // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
+            guard recorder == nil else { return }
+            if settings.consentAcknowledged {
+                record(call)
+                if recorder != nil { Notifier.post("Recording started", "\(call.name) call.") }
+            } else {
+                CallPrompt.post(call)
+            }
         case let .ended(call):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])

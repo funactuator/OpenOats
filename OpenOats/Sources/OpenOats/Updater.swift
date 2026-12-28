@@ -9,11 +9,14 @@ final class Updater {
 
     /// Skipped unbundled (`swift run`) and in UI tests, where starting shows a modal error.
     func start() {
+        // Fork: an official update would replace this build.
+        guard Bundle.main.object(forInfoDictionaryKey: "OatsForkNoUpdates") == nil else { return }
         guard Bundle.main.bundleIdentifier != nil, ProcessInfo.processInfo.environment["OPENOATS_UI_TEST"] == nil else { return }
         try? updater.start()
     }
 
     func check() {
+        guard Bundle.main.object(forInfoDictionaryKey: "OatsForkNoUpdates") == nil else { return }
         NSApp.activate(ignoringOtherApps: true)
         updater.checkForUpdates()
     }

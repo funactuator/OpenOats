@@ -8,7 +8,8 @@ enum Usage {
     static func send(_ event: String, _ properties: [String: Any] = [:]) {
         // Skipped unbundled (`swift run`) and in UI tests.
         guard Bundle.main.bundleIdentifier != nil, ProcessInfo.processInfo.environment["OPENOATS_UI_TEST"] == nil,
-              AppModel.shared.settings.load().shareUsage else { return }
+              AppModel.shared.settings.load().shareUsage,
+              Bundle.main.object(forInfoDictionaryKey: "OatsForkNoUpdates") == nil else { return } // Fork: no usage counts
         var props = properties
         props["app_version"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         props["macos"] = ProcessInfo.processInfo.operatingSystemVersionString

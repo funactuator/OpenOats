@@ -41,10 +41,12 @@
     <string>public.app-category.productivity</string>
     <key>LSMultipleInstancesProhibited</key>
     <true/>
+    <key>OatsForkNoUpdates</key>
+    <true/>
     <key>SUFeedURL</key>
     <string>https://raw.githubusercontent.com/yazinsai/OpenOats/gh-pages/appcast.xml</string>
     <key>SUEnableAutomaticChecks</key>
-    <true/>
+    <false/>
     <key>SUPublicEDKey</key>
     <string>RMSxoyjk8gEBvqmECGMvBLYQ7Kl7ptbacDBWSbsdgeI=</string>
     <key>NSUserNotificationAlertStyle</key>
