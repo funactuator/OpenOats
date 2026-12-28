@@ -4,17 +4,24 @@ import Foundation
 import OatsCore
 
 /// Reports Calls from Core Audio's per-process state. Costs nothing while no mic is in use: input devices wake it,
-/// then it samples the audio clients (and whether a camera is on) every 2 s until the mic is free and no Call is left
+/// then it samples the audio clients (and whether a camera is on) every 1 s until the mic is free and no Call is left
 /// open. Reads only who is using audio and whether a camera runs, never audio or video, so it needs no permission.
 public final class CallWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.openoats.calls", qos: .utility)
     private let onEvent: @Sendable (CallEvent) -> Void
-    private var detector = CallDetector()
+    private var detector = CallWatcher.quickDetector()
     private var devices: [AudioDeviceID] = []
     private var sampling = false
     private var running = false
     private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.wake() }
-    private static let interval: TimeInterval = 2
+    private static let interval: TimeInterval = 1
+
+    /// Confirms a Call after 1 s instead of 5, so little of its start is lost.
+    private static func quickDetector() -> CallDetector {
+        var detector = CallDetector()
+        detector.confirmAfter = 1
+        return detector
+    }
 
     public init(onEvent: @escaping @Sendable (CallEvent) -> Void) { self.onEvent = onEvent }
 
@@ -36,7 +43,7 @@ public final class CallWatcher: @unchecked Sendable {
             var address = Self.address(kAudioHardwarePropertyDevices)
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
             watch([])
-            detector = CallDetector()
+            detector = Self.quickDetector()
         }
     }
 
