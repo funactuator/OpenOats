@@ -144,7 +144,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
         // A Bluetooth headset profile switch can rebind the input unit with no notification, leaving the engine running
         // and silent; a silent mic no longer bound the way its tap was made is rebuilt now, as a route change. A fresh
         // engine reads its binding back, so it is never rebound.
-        if silent >= 1, pending[.mic] == nil, mic.isRebound {
+        if pending[.mic] == nil, mic.missesVoiceProcessing || (silent >= 1 && mic.isRebound) {
             routeChanged(rebuildMic: true)
         } else if silent >= Self.stallAfter, pending[.mic] == nil {
             if Self.blamesMic(silentFor: silent, sinceRouteChange: ProcessInfo.processInfo.systemUptime - routeChangedAt) {

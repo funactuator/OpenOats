@@ -27,6 +27,21 @@ enum AudioDevices {
         value(device, kAudioDevicePropertyNominalSampleRate, Float64(0))
     }
 
+    /// While a call app runs Apple's voice processing, the built-in mic shows its several capsules instead of one
+    /// channel, and a plain tap gets them about 40 dB too quiet (WhatsApp, FaceTime).
+    static func callProcessesMic(_ device: AudioDeviceID) -> Bool {
+        guard value(device, kAudioDevicePropertyTransportType, UInt32(0)) == kAudioDeviceTransportTypeBuiltIn else { return false }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
+                                                 mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, raw) == noErr else { return false }
+        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return list.reduce(0) { $0 + $1.mNumberChannels } > 1
+    }
+
     /// Devices with at least one input stream, in Core Audio's order.
     static func inputDevices() -> [AudioDeviceID] {
         let system = AudioObjectID(kAudioObjectSystemObject)

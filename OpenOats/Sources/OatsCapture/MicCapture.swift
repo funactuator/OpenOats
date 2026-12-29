@@ -20,6 +20,8 @@ final class MicCapture: @unchecked Sendable {
     private var retired: [AVAudioEngine] = []
     private var observer: NSObjectProtocol?
     private(set) var device = AudioDeviceID(kAudioObjectUnknown)
+    /// The running engine records through Apple's voice processing, as the call app does.
+    private var processed = false
     let activity = Activity()
 
     init(queue: DispatchQueue) { self.queue = queue }
@@ -39,6 +41,9 @@ final class MicCapture: @unchecked Sendable {
                           rate: hardware?.sampleRate ?? 0, channels: hardware?.channelCount ?? 0)
         return Self.rebound(bound, now: now)
     }
+
+    /// A call app started processing the mic after the tap was made, so it now hears next to nothing.
+    var missesVoiceProcessing: Bool { engine != nil && !processed && AudioDevices.callProcessesMic(device) }
 
     private static func device(of unit: AudioUnit) -> AudioDeviceID? {
         var id = AudioDeviceID(kAudioObjectUnknown)
@@ -64,6 +69,12 @@ final class MicCapture: @unchecked Sendable {
 
     private func build(_ engine: AVAudioEngine, device: AudioDeviceID, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
         let input = engine.inputNode
+        // Only when a call app already does it: turning it on alone would make the mic quiet for a browser call.
+        // Voice processing records from the default input, so only when that is the device asked for.
+        if device == AudioDevices.defaultInput, AudioDevices.callProcessesMic(device) {
+            try buildProcessed(engine, device: device, deliver)
+            return
+        }
         // Order matters: prepare, set the device, then read the format.
         try Self.guarded { engine.prepare() }
         guard let unit = input.audioUnit else { throw CaptureError.micFailed("no input unit") }
@@ -82,14 +93,43 @@ final class MicCapture: @unchecked Sendable {
         else { throw CaptureError.micFailed("no usable input format") }
         // Read back, so a fresh engine is never rebound by construction.
         bound = Binding(device: Self.device(of: unit) ?? device, rate: rate, channels: channels)
+        try tap(input, format: tapFormat, deliver)
+        observe(engine)
+        try Self.guarded { try engine.start() }
+    }
+
+    /// Records as the call app does. The formats are only known once the engine runs, and the device can't be chosen.
+    private func buildProcessed(_ engine: AVAudioEngine, device: AudioDeviceID, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
+        let input = engine.inputNode
+        try Self.guarded { try input.setVoiceProcessingEnabled(true) }
+        processed = true
+        // Leave the call's own sound as loud as it was.
+        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        try tap(input, format: nil, deliver)
+        observe(engine)
+        try Self.guarded {
+            engine.prepare()
+            try engine.start()
+        }
+        let hardware = input.inputFormat(forBus: 0)
+        let unit = input.audioUnit.flatMap(Self.device(of:))
+        bound = Binding(device: unit ?? device, rate: hardware.sampleRate, channels: hardware.channelCount)
+    }
+
+    private func tap(_ input: AVAudioInputNode, format: AVAudioFormat?, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
         let resampler = Resampler(.mic, deliver)
         let activity = activity
+        let processed = processed
         try Self.guarded {
-            input.installTap(onBus: 0, bufferSize: 4096, format: tapFormat) { buffer, when in
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
                 activity.touch()
-                resampler.convert(buffer, hostTime: when.isHostTimeValid ? when.hostTime : 0)
+                let heard = processed ? Self.firstChannel(of: buffer) : buffer
+                resampler.convert(heard, hostTime: when.isHostTimeValid ? when.hostTime : 0)
             }
         }
+    }
+
+    private func observe(_ engine: AVAudioEngine) {
         // The engine stops silently when another app grabs the mic or the graph renegotiates; restart it. If that
         // fails, or it runs but stays silent, the mic stops delivering and the LiveCapture watchdog rebuilds it.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
@@ -99,7 +139,6 @@ final class MicCapture: @unchecked Sendable {
                 try? Self.guarded { try engine.start() }
             }
         }
-        try Self.guarded { try engine.start() }
     }
 
     func stop() {
@@ -109,10 +148,23 @@ final class MicCapture: @unchecked Sendable {
         guard let engine else { return }
         _ = OatsCatchException { engine.inputNode.removeTap(onBus: 0) }
         _ = OatsCatchException { engine.stop() }
+        // Retired engines stay alive; one still processing would hold the mic that way for every other app.
+        if processed { _ = OatsCatchException { try? engine.inputNode.setVoiceProcessingEnabled(false) } }
+        processed = false
         _ = OatsCatchException { engine.reset() }
         retired.append(engine)
         if retired.count > 8 { retired.removeFirst() }
         self.engine = nil
+    }
+
+    /// Voice processing hands out several channels; the processed voice is the first.
+    private static func firstChannel(of buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+        guard buffer.format.channelCount > 1, let data = buffer.floatChannelData,
+              let format = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1),
+              let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength) else { return buffer }
+        mono.frameLength = buffer.frameLength
+        mono.floatChannelData![0].update(from: data[0], count: Int(buffer.frameLength))
+        return mono
     }
 
     /// Runs an AVFAudio call, turning a thrown error or a raised NSException (which Swift can't catch) into `micFailed`.
