@@ -29,15 +29,19 @@ final class AppModel: ObservableObject {
     @Published private(set) var calls: [CallApp] = []
     /// The Call a recording was started for; the recording stops when that Call ends.
     private var recordingCall: CallApp?
+    private var rule = RecordingRule()
     private var hangWatchdog: HangWatchdog?
     /// Reads who the Call being recorded is with.
     private var namer: CallNamer?
-    private lazy var callWatcher: CallWatcher = CallWatcher { event in Task { @MainActor in AppModel.shared.handle(event) } }
+    private lazy var callWatcher: CallWatcher = CallWatcher { events in Task { @MainActor in AppModel.shared.look(events) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }
     private var child: Process?
     private var quitting = false
     /// A recording was stopped because the Mac went to sleep; on wake, Meeting detection starts over.
     private var stoppedForSleep = false
+    /// No recording is started by itself before this time awake: the Mac is about to sleep.
+    private var quietUntil: TimeInterval = 0
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     /// The latest Drive pass; the next one waits for it, so no file is uploaded twice.
     private var driveSync: Task<Void, Never>?
 
@@ -98,8 +102,9 @@ final class AppModel: ObservableObject {
     }
 
     func systemWillSleep() {
+        quietUntil = uptime + 60 // doesn't count time asleep; waking up ends it sooner
         guard recorder != nil else { return }
-        stop()
+        finishRecording()
         stoppedForSleep = true
         Notifier.post("Recording stopped", "Your Mac went to sleep. The meeting will be processed as usual.")
     }
@@ -107,12 +112,14 @@ final class AppModel: ObservableObject {
     /// The Call detector still holds the Call recorded before sleep, and asks once per Call, so a Call that is still
     /// on after wake would never prompt. Starting detection over makes it a new Call that asks again.
     func systemDidWake() {
+        quietUntil = 0
         guard stoppedForSleep else { return }
         stoppedForSleep = false
         guard settings.load().askToRecordCalls, ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }
         callWatcher.stop()
         CallPrompt.withdraw(calls)
         calls = []
+        rule = RecordingRule()
         callWatcher.start()
     }
 
@@ -124,17 +131,15 @@ final class AppModel: ObservableObject {
             callWatcher.stop()
             CallPrompt.withdraw(calls)
             calls = []
+            rule = RecordingRule()
         }
     }
 
     /// Records a Call from its prompt or the menu, if it is still on.
     func record(_ call: CallApp) {
         guard calls.contains(call), recorder == nil else { return }
-        start()
-        guard recorder != nil else { return }
-        recordingCall = call
-        _ = namer?.finish()
-        namer = CallNamer(call)
+        rule.startedByUser(during: [call])
+        if let error = begin(call) { startFailed(error) }
     }
 
     /// "Don't Ask for <app>": its Calls are left alone until Settings asks again.
@@ -144,50 +149,83 @@ final class AppModel: ObservableObject {
         calls.removeAll { $0 == call }
     }
 
+    /// About every second while a Call may be on: what changed, then the rule.
+    private func look(_ events: [CallEvent]) {
+        events.forEach(handle)
+        // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
+        guard recorder == nil, settings.consentAcknowledged, uptime >= quietUntil,
+              let call = rule.callToRecord(calls, at: uptime) else { return }
+        if let error = begin(call) {
+            if rule.failed(at: uptime) { startFailed(error, retrying: true) }
+        } else {
+            Notifier.post("Recording started", "\(call.name) call.")
+        }
+    }
+
     private func handle(_ event: CallEvent) {
         switch event {
         case let .started(call):
             guard !settings.load().ignoredCallApps.contains(call.id), !calls.contains(call) else { return }
             calls.append(call)
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
-            // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
-            guard recorder == nil else { return }
-            if settings.consentAcknowledged {
-                record(call)
-                if recorder != nil { Notifier.post("Recording started", "\(call.name) call.") }
-            } else {
-                CallPrompt.post(call)
-            }
+            if recorder == nil, !settings.consentAcknowledged { CallPrompt.post(call) }
         case let .ended(call):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])
+            rule.ended(call, remaining: calls)
             guard call == recordingCall, recorder != nil else { return }
             // The end is only known after a wait, which was recorded too: cut it, keeping about 2 s.
             // Not while another Call is on, whose audio that would be.
-            stop(droppingLast: calls.isEmpty ? CallDetector().endAfter - 2 : 0)
+            finishRecording(droppingLast: calls.isEmpty ? CallDetector().endAfter - 2 : 0)
             Notifier.post("Recording stopped", "The \(call.name) call ended.")
         }
     }
 
     func toggleRecording() { recorder == nil ? start() : stop() }
 
+    /// The user's Start.
     func start() {
         guard recorder == nil else { return }
+        rule.startedByUser(during: calls)
+        if let error = begin(calls.last) { startFailed(error) }
+    }
+
+    /// The user's Stop: the Calls on now aren't recorded again by themselves.
+    func stop() {
+        guard recorder != nil else { return }
+        rule.stoppedByUser(during: calls)
+        finishRecording()
+    }
+
+    /// Starts recording, for `call` if there is one. Returns what went wrong.
+    private func begin(_ call: CallApp?) -> (any Error)? {
         do {
             // `OATS_FAKE_CAPTURE=1` (UI smoke suite): a test tone instead of the mic and system audio.
             let source: any CaptureSource = ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] == "1" ? ToneSource()
                 : LiveCapture { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
             recorder = try Recorder.start(store: store, source: source, language: settings.load().meetingLanguage,
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
-            startedAt = Date()
-            namer = calls.last.map(CallNamer.init)
-            CallPrompt.withdraw(calls)
-        } catch {
-            Notifier.post("Couldn't start recording", error.localizedDescription)
-        }
+        } catch { return error }
+        startedAt = Date()
+        CallPrompt.withdraw(calls)
+        _ = namer?.finish()
+        namer = nil
+        if let call { tie(to: call) }
+        return nil
     }
 
-    func stop(droppingLast tail: TimeInterval = 0) {
+    /// The recording is this Call's: it ends with it and is named after it.
+    private func tie(to call: CallApp) {
+        recordingCall = call
+        _ = namer?.finish()
+        namer = CallNamer(call)
+    }
+
+    private func startFailed(_ error: any Error, retrying: Bool = false) {
+        Notifier.post("Couldn't start recording", error.localizedDescription + (retrying ? " Trying again while the call is on." : ""))
+    }
+
+    private func finishRecording(droppingLast tail: TimeInterval = 0) {
         guard let recorder else { return }
         self.recorder = nil
         startedAt = nil
@@ -303,13 +341,15 @@ final class AppModel: ObservableObject {
             lowDiskSpace = free
             Notifier.post("Low disk space", "\(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) free. Recording stops below 200 MB.")
         case let .stopped(folder, reason):
+            var tell = true
             if recorder?.folder == folder {
+                tell = rule.broke(after: startedAt.map { Date().timeIntervalSince($0) } ?? 0, at: uptime)
                 recorder = nil
                 startedAt = nil
                 lowDiskSpace = nil
                 recordingCall = nil
             }
-            Notifier.post("Recording stopped", reason)
+            if tell { Notifier.post("Recording stopped", reason) }
             queueRecorded(folder)
         }
     }

@@ -8,7 +8,7 @@ import OatsCore
 /// open. Reads only who is using audio and whether a camera runs, never audio or video, so it needs no permission.
 public final class CallWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.openoats.calls", qos: .utility)
-    private let onEvent: @Sendable (CallEvent) -> Void
+    private let onSample: @Sendable ([CallEvent]) -> Void
     private var detector = CallWatcher.quickDetector()
     private var devices: [AudioDeviceID] = []
     private var sampling = false
@@ -23,7 +23,8 @@ public final class CallWatcher: @unchecked Sendable {
         return detector
     }
 
-    public init(onEvent: @escaping @Sendable (CallEvent) -> Void) { self.onEvent = onEvent }
+    /// `onSample` gets every sample's events, also when there are none.
+    public init(onSample: @escaping @Sendable ([CallEvent]) -> Void) { self.onSample = onSample }
 
     public func start() {
         queue.async { [self] in
@@ -66,7 +67,7 @@ public final class CallWatcher: @unchecked Sendable {
     private func sample() {
         guard running else { return sampling = false }
         let clients = Self.audioClients()
-        for event in detector.update(clients, cameraOn: Self.cameraOn(), at: Date()) { onEvent(event) }
+        onSample(detector.update(clients, cameraOn: Self.cameraOn(), at: Date()))
         guard clients.contains(where: \.input) || detector.isTracking else { return sampling = false }
         queue.asyncAfter(deadline: .now() + Self.interval) { [weak self] in self?.sample() }
     }
