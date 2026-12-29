@@ -6,7 +6,7 @@ import os
 /// Reads who uses audio, never audio itself.
 @Test func theWatcherKeepsLookingWithNoMicInUse() async throws {
     let samples = OSAllocatedUnfairLock(initialState: 0)
-    let watcher = CallWatcher { _ in samples.withLock { $0 += 1 } }
+    let watcher = CallWatcher { _, _ in samples.withLock { $0 += 1 } }
     watcher.start()
     try await Task.sleep(for: .seconds(3.5))
     watcher.stop()

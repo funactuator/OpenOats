@@ -61,9 +61,9 @@ final class AppModel: ObservableObject {
     private var keeperPipe: Pipe?
     private var keeperStarts = 0
     private lazy var callWatcher: CallWatcher = CallWatcher(soundAt: { [running] in running.withLock { $0.recorder }?.systemSoundAt },
-                                                              declined: { [running] in running.withLock { $0.declined } }) { [running] events in
+                                                              declined: { [running] in running.withLock { $0.declined } }) { [running] events, active in
         for case let .ended(call, _) in events { running.withLock { _ = $0.ended.insert(call) } }
-        Task { @MainActor in AppModel.shared.look(events) } }
+        Task { @MainActor in AppModel.shared.look(events, active) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }
     private var child: Process?
     private var quitting = false
@@ -203,7 +203,7 @@ final class AppModel: ObservableObject {
     }
 
     /// About every second: what changed, then the rule.
-    private func look(_ events: [CallEvent]) {
+    private func look(_ events: [CallEvent], _ active: Set<CallApp>) {
         for event in events {
             handle(event)
             if case let .ended(call, _) = event { running.withLock { _ = $0.ended.remove(call) } }
@@ -211,7 +211,7 @@ final class AppModel: ObservableObject {
         if let recorder, recordingCall != nil { warnAboutSilence(recorder) }
         // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
         guard recorder == nil, settings.consentAcknowledged, uptime >= quietUntil,
-              let call = rule.callToRecord(calls, at: uptime) else { return }
+              let call = rule.callToRecord(calls, active: active, at: uptime) else { return }
         if let error = begin(call) {
             if rule.failed(at: uptime) { startFailed(error, retrying: true) }
         } else {

@@ -7,7 +7,7 @@ import OatsCore
 func callsCommand() -> Never {
     setvbuf(stdout, nil, _IOLBF, 0)
     print("Watching audio clients and Calls. ^C to stop.")
-    let watcher = CallWatcher { events in
+    let watcher = CallWatcher { events, _ in
         for event in events {
             switch event {
             case let .started(app): print("\(stamp()) Call started: \(app.name) — the app would record it")

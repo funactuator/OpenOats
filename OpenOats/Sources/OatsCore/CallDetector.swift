@@ -96,6 +96,10 @@ public struct CallDetector: Sendable {
     private var calls: [CallApp: Date] = [:] // → last time the app held the mic
     private var played: [CallApp: Date] = [:] // → last time an app on a Call had its output running
 
+    /// The Call apps whose mic or sound was running in the last sample. A Call that isn't among them may be over and
+    /// only in its wait.
+    public private(set) var active: Set<CallApp> = []
+
     public init() {}
 
     /// True while a Call is in progress or about to be confirmed, so the caller keeps sampling.
@@ -112,6 +116,7 @@ public struct CallDetector: Sendable {
             if client.input { input.insert(app) }
             if client.output { output.insert(app) }
         }
+        active = input.union(output)
         var events: [CallEvent] = []
         for (app, lastInput) in calls {
             if output.contains(app) { played[app] = now }

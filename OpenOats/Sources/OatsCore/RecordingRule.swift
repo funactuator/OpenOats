@@ -15,9 +15,10 @@ public struct RecordingRule: Sendable {
 
     public init() {}
 
-    /// The Call to start recording now, given the Calls that are on and that nothing records.
-    public func callToRecord(_ calls: [CallApp], at now: TimeInterval) -> CallApp? {
-        now >= retryAt ? calls.last { !declined.contains($0) } : nil
+    /// The Call to start recording now, given the Calls that are on and that nothing records. `active`: the apps using
+    /// audio now. One that uses none may have hung up already; a muted one still plays.
+    public func callToRecord(_ calls: [CallApp], active: Set<CallApp>, at now: TimeInterval) -> CallApp? {
+        now >= retryAt ? calls.last { !declined.contains($0) && active.contains($0) } : nil
     }
 
     /// The user stopped a recording: the Calls on now are left alone until they end.
