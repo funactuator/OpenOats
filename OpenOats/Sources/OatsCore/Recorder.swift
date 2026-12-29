@@ -139,13 +139,14 @@ public final class Recorder: @unchecked Sendable {
     public var levels: [Track: Float] { trackLevels.withLock { $0 } }
 
     /// Stops capture, writes what's left, and moves the Meeting to `processing` (queue it next).
+    /// `droppingLast` cuts that many seconds off the end of both tracks: the wait that confirms a Call is over.
     @discardableResult
-    public func stop() throws -> MeetingFolder {
+    public func stop(droppingLast tail: TimeInterval = 0) throws -> MeetingFolder {
         source.stop()
         try queue.sync {
             guard !finished else { return }
             try padStoppedTracks()
-            try finish()
+            try finish(droppedTail: tail > 0 ? drop(tail) : 0)
         }
         return folder
     }
@@ -164,6 +165,18 @@ public final class Recorder: @unchecked Sendable {
             }
             writers[track] = writer
         }
+    }
+
+    /// Returns the seconds cut; nothing is cut from a recording that isn't longer than `tail`.
+    private func drop(_ tail: TimeInterval) throws -> TimeInterval {
+        let keep = Int(((clock() - startTime - tail) * TrackAudio.sampleRate).rounded())
+        guard keep > 0 else { return 0 }
+        for (track, var writer) in writers where writer.written > keep {
+            try writer.handle.truncate(atOffset: UInt64(2 * keep))
+            writer.written = keep
+            writers[track] = writer
+        }
+        return tail
     }
 
     private func append(_ chunk: CapturedAudio) {
@@ -218,7 +231,7 @@ public final class Recorder: @unchecked Sendable {
         try writers.values.forEach { try $0.handle.synchronize() }
     }
 
-    private func finish() throws {
+    private func finish(droppedTail: TimeInterval = 0) throws {
         guard !finished else { return }
         finished = true
         timer?.cancel()
@@ -229,7 +242,7 @@ public final class Recorder: @unchecked Sendable {
         try sync()
         try folder.updateStatus {
             $0.state = .processing
-            $0.endedAt = Date()
+            $0.endedAt = Date().addingTimeInterval(-droppedTail)
         }
     }
 

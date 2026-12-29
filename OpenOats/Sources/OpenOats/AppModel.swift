@@ -136,7 +136,9 @@ final class AppModel: ObservableObject {
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])
             guard call == recordingCall, recorder != nil else { return }
-            stop()
+            // The end is only known after a wait, which was recorded too: cut it, keeping about 2 s.
+            // Not while another Call is on, whose audio that would be.
+            stop(droppingLast: calls.isEmpty ? CallDetector().endAfter - 2 : 0)
             Notifier.post("Recording stopped", "The \(call.name) call ended.")
         }
     }
@@ -158,13 +160,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func stop() {
+    func stop(droppingLast tail: TimeInterval = 0) {
         guard let recorder else { return }
         self.recorder = nil
         startedAt = nil
         lowDiskSpace = nil
         recordingCall = nil
-        do { try recorder.stop() } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
+        do { try recorder.stop(droppingLast: tail) } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
         queueRecorded(recorder.folder)
     }
 

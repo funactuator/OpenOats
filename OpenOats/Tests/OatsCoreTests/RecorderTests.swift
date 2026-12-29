@@ -88,6 +88,27 @@ final class EventLog: @unchecked Sendable {
         #expect(!status.interrupted)
     }
 
+    @Test func cutsTheWaitAtTheEndOfACallFromBothTracks() throws {
+        let recorder = try start()
+        source.send(.mic, 100, seconds: 30, at: 0)
+        source.send(.system, 200, seconds: 2, at: 0)
+        source.now += 30
+        let folder = try recorder.stop(droppingLast: 18)
+
+        #expect(try samples(folder.micTrackURL) == Array(repeating: 100, count: 12 * 48_000))
+        #expect(try samples(folder.systemTrackURL).count == 12 * 48_000)
+        let endedAt = try #require(try folder.readStatus().endedAt)
+        #expect(endedAt < Date().addingTimeInterval(-17))
+    }
+
+    @Test func cutsNothingFromARecordingShorterThanTheWait() throws {
+        let recorder = try start()
+        source.send(.mic, 100, seconds: 1, at: 0)
+        source.now += 1
+        let folder = try recorder.stop(droppingLast: 18)
+        #expect(try samples(folder.micTrackURL).count == 48_000)
+    }
+
     @Test func writesSilenceOverAGapSoTracksStayAligned() throws {
         let recorder = try start()
         source.send(.system, 200, seconds: 3, at: 0)
