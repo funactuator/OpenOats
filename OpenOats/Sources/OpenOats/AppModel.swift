@@ -231,8 +231,9 @@ final class AppModel: ObservableObject {
             calls.append(call)
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
             if recorder == nil, !settings.consentAcknowledged { CallPrompt.post(call) }
-            // A recording started by hand belongs to the first Call that starts in it, and ends with it.
-            if recorder != nil, recordingCall == nil { tie(to: call) }
+            // A recording started by hand just before a Call belongs to it, and ends with it. One that was already
+            // running is something else (a room meeting): a Call in it must not end or cut it.
+            if recorder != nil, recordingCall == nil, let startedAt, Date().timeIntervalSince(startedAt) < 60 { tie(to: call) }
         case let .ended(call, micFree):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])

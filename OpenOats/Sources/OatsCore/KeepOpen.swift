@@ -8,15 +8,17 @@ public enum KeepOpen {
     public static let quitMessage = Data("quit".utf8)
     /// The app argument carrying how many times in a row it was opened again.
     public static let argument = "--reopened"
-    /// Seconds to wait before each time in a row. After the last one the app stays closed: it crashes at every launch.
+    /// Seconds to wait before each time in a row. After the last one it keeps trying every `slowWait`: a closed app
+    /// records nothing, and what made it crash may have passed.
     static let waits: [TimeInterval] = [2, 10, 30, 60, 60, 60]
+    static let slowWait: TimeInterval = 600
     /// Running this long ends a row.
     static let healthyAfter: TimeInterval = 600
 
-    /// What to do after a crash, for an app that was itself opened again `count` times in a row; nil to give up.
-    public static func next(count: Int, ranFor seconds: TimeInterval) -> (wait: TimeInterval, count: Int)? {
+    /// What to do after a crash, for an app that was itself opened again `count` times in a row.
+    public static func next(count: Int, ranFor seconds: TimeInterval) -> (wait: TimeInterval, count: Int) {
         let row = seconds >= healthyAfter ? 0 : max(0, count)
-        return row < waits.count ? (waits[row], row + 1) : nil
+        return (row < waits.count ? waits[row] : slowWait, row + 1)
     }
 
     public static func count(in arguments: [String]) -> Int {

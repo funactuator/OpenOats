@@ -6,8 +6,8 @@ func keepOpenCommand(app: String, count: Int) -> Never {
     setsid() // launchd ends the rest of a dead app's process group
     let start = ProcessInfo.processInfo.systemUptime
     let said = FileHandle.standardInput.readDataToEndOfFile()
-    guard said != KeepOpen.quitMessage, let bundleID = Bundle(path: app)?.bundleIdentifier,
-          let next = KeepOpen.next(count: count, ranFor: ProcessInfo.processInfo.systemUptime - start) else { exit(0) }
+    guard said != KeepOpen.quitMessage, let bundleID = Bundle(path: app)?.bundleIdentifier else { exit(0) }
+    let next = KeepOpen.next(count: count, ranFor: ProcessInfo.processInfo.systemUptime - start)
     Thread.sleep(forTimeInterval: next.wait)
     for _ in 0..<3 {
         // Opened by the user meanwhile: opening it once more would bring up its window.
