@@ -508,8 +508,8 @@ final class AppModel: ObservableObject {
     }
 
     /// Echo clean-up for playback, each in its own `oats clean` child, which gets a time limit: the next one waits for it.
-    static let cleaner = AudioCleaner { mic, system in
-        let process = oatsChild("clean", mic.path, system.path)
+    static let cleaner = AudioCleaner { mic, system, cleaner in
+        let process = oatsChild("clean", mic.path, system.path, cleaner.rawValue)
         process.qualityOfService = .utility // the user may be waiting for it in the player
         _ = await process.runToEnd(atMost: CleanAudio.timeLimit(for: TrackAudio.duration(of: mic)))
     }
@@ -537,7 +537,8 @@ final class AppModel: ObservableObject {
             if settings.load().google.copiesToDrive { _ = try? folder.updateStatus { $0.drive = $0.drive ?? DriveCopy() } }
             syncDrive()
             let tracks = folder.playableAudio
-            Task { _ = await Self.cleaner.clean(tracks) } // ready before the Meeting is opened
+            let cleaner = settings.load().echoCleaner
+            Task { _ = await Self.cleaner.clean(tracks, with: cleaner) } // ready before the Meeting is opened
         case .needsAttention: Notifier.post("A Meeting needs attention", status?.lastError ?? "", meeting: folder.id)
         case .processing where !folder.isBusy: fail(folder, "Processing stopped unexpectedly.")
         default: break // deleted, or another OpenOats (the CLI) is processing it

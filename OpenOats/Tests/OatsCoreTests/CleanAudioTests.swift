@@ -80,9 +80,9 @@ private func meeting() throws -> (folder: MeetingFolder, mic: URL, system: URL) 
     }
 
     /// Runs the real canceller when it has been built and `OATS_LOCALVQE_DIR` names it.
-    @Test(.enabled(if: LocalVQE.Files.installed != nil)) func localVQERemovesASyntheticEcho() throws {
+    @Test(.enabled(if: EchoCleaner.localVQE13.installed)) func localVQERemovesASyntheticEcho() throws {
         let m = try meeting()
-        let clean = try CleanAudio.make(mic: m.mic, system: m.system, canceller: LocalVQE(files: LocalVQE.Files.installed!))
+        let clean = try CleanAudio.make(mic: m.mic, system: m.system, canceller: EchoCleaner.localVQE13.canceller())
         let input = try TrackAudio.samples(of: m.mic), output = try TrackAudio.samples(of: clean)
         #expect(decibels(output[heard..<3 * heard]) < decibels(input[heard..<3 * heard]) - 15)
     }
@@ -90,15 +90,15 @@ private func meeting() throws -> (folder: MeetingFolder, mic: URL, system: URL) 
     @Test func aCleanUpThatDiesGivesNoCopyAndHoldsNothingUp() async throws {
         let m = try meeting()
         // Stands in for a child that crashes: it writes nothing.
-        let files = LocalVQE.Files.installed != nil
-        let cleaner = AudioCleaner { _, _ in }
-        #expect(await cleaner.clean([m.mic, m.system]) == nil)
-        let next = AudioCleaner { mic, _ in FileManager.default.createFile(atPath: CleanAudio.url(besides: mic).path, contents: Data()) }
-        #expect(await next.clean([m.mic, m.system]) == (files ? CleanAudio.url(besides: m.mic) : nil))
+        let files = EchoCleaner.localVQE13.installed
+        let cleaner = AudioCleaner { _, _, _ in }
+        #expect(await cleaner.clean([m.mic, m.system], with: .localVQE13) == nil)
+        let next = AudioCleaner { mic, _, _ in FileManager.default.createFile(atPath: CleanAudio.url(besides: mic).path, contents: Data()) }
+        #expect(await next.clean([m.mic, m.system], with: .localVQE13) == (files ? CleanAudio.url(besides: m.mic) : nil))
     }
 
     /// The app's child: `oats clean`, over a half-written copy a crashed one left behind.
-    @Test(.enabled(if: LocalVQE.Files.installed != nil && RecordCommandTests.oats != nil)) func theChildCleansAMeeting() throws {
+    @Test(.enabled(if: EchoCleaner.localVQE13.installed && RecordCommandTests.oats != nil)) func theChildCleansAMeeting() throws {
         let m = try meeting()
         let partial = m.folder.url.appendingPathComponent("mic-clean-2.partial.m4a")
         FileManager.default.createFile(atPath: partial.path, contents: Data("half".utf8))
@@ -122,7 +122,7 @@ private func meeting() throws -> (folder: MeetingFolder, mic: URL, system: URL) 
         let levels = try CleanAudio.levels(mic: mic, system: system)
         print("own \(levels.own ?? .nan) dBFS, gain \(levels.gain) dB")
         let start = Date()
-        try CleanAudio.make(mic: mic, system: system, canceller: LocalVQE(files: #require(LocalVQE.Files.installed)))
+        try CleanAudio.make(mic: mic, system: system, canceller: EchoCleaner.localVQE13.canceller())
         print("cleaned \(TrackAudio.duration(of: mic)) s in \(Date().timeIntervalSince(start)) s")
     }
 }

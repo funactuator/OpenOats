@@ -118,6 +118,16 @@ else
   echo "Warning: LocalVQE didn't build; meeting audio will play without echo removal"
 fi
 
+# Google's echo canceller, one of the choices in Settings.
+if "$ROOT_DIR/scripts/build_aec3.sh"; then
+  AEC3="$SWIFT_DIR/Vendor/webrtc-aec3"
+  cp "$AEC3/liboats-aec3.dylib" "$APP_DIR/Contents/Frameworks/"
+  cp "$AEC3/WebRTC-LICENSE" "$AEC3/WebRTC-PATENTS" "$AEC3/abseil-LICENSE" "$APP_DIR/Contents/Resources/"
+  echo "WebRTC AEC3 copied"
+else
+  echo "Warning: WebRTC AEC3 didn't build; the Google echo cleaner will be off"
+fi
+
 # Copy SPM resource bundles (needed by swift-transformers for tokenizer fallback configs)
 COPIED_BUNDLES=0
 while IFS= read -r -d '' bundle; do
@@ -183,9 +193,11 @@ else
       codesign --force --options runtime --sign "$CODESIGN_IDENTITY" --timestamp "$SPARKLE_FW_BUNDLE"
     fi
 
-    if [[ -f "$APP_DIR/Contents/Frameworks/liblocalvqe.dylib" ]]; then
-      codesign --force --options runtime --sign "$CODESIGN_IDENTITY" --timestamp "$APP_DIR/Contents/Frameworks/liblocalvqe.dylib"
-    fi
+    for library in liblocalvqe liboats-aec3; do
+      if [[ -f "$APP_DIR/Contents/Frameworks/$library.dylib" ]]; then
+        codesign --force --options runtime --sign "$CODESIGN_IDENTITY" --timestamp "$APP_DIR/Contents/Frameworks/$library.dylib"
+      fi
+    done
 
     # Sign the Processing child (no entitlements: it never touches the mic or the Keychain)
     codesign --force --options runtime --sign "$CODESIGN_IDENTITY" --timestamp "$APP_DIR/Contents/MacOS/oats"

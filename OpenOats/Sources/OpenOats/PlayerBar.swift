@@ -23,7 +23,7 @@ final class MeetingPlayer: ObservableObject {
     private var player: AVPlayer?
     private var observer: Any?
     private var urls: [URL] = []
-    private var usingClean = false
+    private var usingClean: EchoCleaner?
 
     /// Does nothing for the files already loaded, so a Rename doesn't stop playback. Plays the Mic track without
     /// the far side's echo, making that copy first if need be; on failure the tracks stay as recorded.
@@ -33,15 +33,16 @@ final class MeetingPlayer: ObservableObject {
             guard !files.isEmpty, await open(files), !Task.isCancelled else { return }
             urls = files
         }
-        guard let pair = CleanAudio.pair(in: files), !usingClean else { return }
+        let cleaner = AppModel.shared.settings.load().echoCleaner
+        guard let pair = CleanAudio.pair(in: files), usingClean != cleaner else { return }
         cleaning = true
-        let clean = await AppModel.cleaner.clean(files)
+        let clean = await AppModel.cleaner.clean(files, with: cleaner)
         guard !Task.isCancelled, urls == files else { return }
         cleaning = false
         guard let clean else { return }
         let resume = playing, position = time
         guard await open(files.map { $0 == pair.mic ? clean : $0 }), urls == files else { return }
-        usingClean = true
+        usingClean = cleaner
         seek(to: position)
         if resume { play() }
     }
@@ -78,7 +79,7 @@ final class MeetingPlayer: ObservableObject {
         player?.replaceCurrentItem(with: nil)
         player = nil
         urls = []
-        usingClean = false
+        usingClean = nil
         cleaning = false
         time = 0
         ready = false

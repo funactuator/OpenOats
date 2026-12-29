@@ -12,6 +12,8 @@ public struct Settings: Codable, Sendable, Equatable {
     /// nil = `NotesWriter.defaultPrompt` (Reset sets it back to nil).
     public var notesPrompt: String?
     public var deleteAudioAfterProcessing = false
+    /// What takes the other side's echo out of the Mic track for playback.
+    public var echoCleaner = EchoCleaner.localVQE13
     /// Meeting detection: a "Record this meeting?" prompt when a Call starts.
     public var askToRecordCalls = true
     /// `CallApp` ids the user said not to ask about again.
@@ -34,6 +36,8 @@ public struct Settings: Codable, Sendable, Equatable {
         notes = try c.decodeIfPresent(NotesConfig.self, forKey: .notes) ?? d.notes
         notesPrompt = try c.decodeIfPresent(String.self, forKey: .notesPrompt)
         deleteAudioAfterProcessing = try c.decodeIfPresent(Bool.self, forKey: .deleteAudioAfterProcessing) ?? false
+        // An unknown one (from a newer version) must not lose the other settings.
+        echoCleaner = (try? c.decodeIfPresent(EchoCleaner.self, forKey: .echoCleaner)) ?? d.echoCleaner
         askToRecordCalls = try c.decodeIfPresent(Bool.self, forKey: .askToRecordCalls) ?? true
         ignoredCallApps = try c.decodeIfPresent([String].self, forKey: .ignoredCallApps) ?? []
         titleFromCalendar = try c.decodeIfPresent(Bool.self, forKey: .titleFromCalendar)

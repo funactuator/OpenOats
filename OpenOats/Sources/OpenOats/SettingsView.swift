@@ -211,6 +211,16 @@ struct AdvancedTab: View {
             }
             Toggle("Delete audio after Processing", isOn: $model.settings.deleteAudioAfterProcessing)
             Section {
+                Picker("Echo cleaner", selection: $model.settings.echoCleaner) {
+                    ForEach(EchoCleaner.allCases, id: \.self) { Text($0.installed ? $0.name : "\($0.name), not in this build").tag($0) }
+                }
+                .accessibilityIdentifier("settings.echoCleaner")
+            } footer: {
+                Text("Takes the other side's echo out of your voice when you play a Meeting. After a change, a Meeting gets a new "
+                    + "clean copy the next time you open it. The recording and the older copies stay.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Toggle("Share anonymous usage stats", isOn: $model.settings.shareUsage)
             } footer: {
                 Text("How many Meetings are recorded, how long they are and their language, with your Mac's language and region "
