@@ -37,7 +37,9 @@ final class AppModel: ObservableObject {
     private var recordingCall: CallApp? {
         didSet { running.withLock { [recordingCall] in $0.call = recordingCall } }
     }
-    private var rule = RecordingRule()
+    private var rule = RecordingRule() {
+        didSet { running.withLock { [rule] in $0.declined = rule.declined } }
+    }
     private var silenceAlarm = SilenceAlarm()
     private var hangWatchdog: HangWatchdog?
     /// Reads who the Call being recorded is with.
@@ -46,6 +48,8 @@ final class AppModel: ObservableObject {
     private struct Running {
         var recorder: Recorder?
         var call: CallApp?
+        /// Calls whose recording the user stopped.
+        var declined: Set<CallApp> = []
         /// Calls that ended and that the main thread hasn't dealt with yet.
         var ended: Set<CallApp> = []
         /// A frozen app that still records well is left alone until its Call is over.
@@ -56,7 +60,8 @@ final class AppModel: ObservableObject {
     private let kept = OSAllocatedUnfairLock(initialState: false)
     private var keeperPipe: Pipe?
     private var keeperStarts = 0
-    private lazy var callWatcher: CallWatcher = CallWatcher(soundAt: { [running] in running.withLock { $0.recorder }?.systemSoundAt }) { [running] events in
+    private lazy var callWatcher: CallWatcher = CallWatcher(soundAt: { [running] in running.withLock { $0.recorder }?.systemSoundAt },
+                                                              declined: { [running] in running.withLock { $0.declined } }) { [running] events in
         for case let .ended(call, _) in events { running.withLock { _ = $0.ended.insert(call) } }
         Task { @MainActor in AppModel.shared.look(events) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }

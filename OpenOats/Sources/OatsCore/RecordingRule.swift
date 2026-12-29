@@ -8,7 +8,8 @@ public struct RecordingRule: Sendable {
     /// A recording that ran this long before it broke wasn't a failed start.
     static let healthyAfter: TimeInterval = 60
 
-    private var declined: Set<CallApp> = []
+    /// The Calls whose recording the user stopped, until they end.
+    public private(set) var declined: Set<CallApp> = []
     private var failures = 0
     private var retryAt = -TimeInterval.infinity
 

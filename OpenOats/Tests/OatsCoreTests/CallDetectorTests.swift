@@ -10,9 +10,9 @@ import Testing
     /// Feeds the same clients every 2 s from `from` to `to` seconds; returns the events with their times.
     /// `sound`: the second the recording last heard something, given the current one; nil when nothing records.
     mutating func run(_ clients: [AudioClient], camera: Bool = false, sound: (Int) -> Int? = { _ in nil },
-                      from: Int, to: Int) -> [(Int, CallEvent)] {
+                      declined: Set<CallApp> = [], from: Int, to: Int) -> [(Int, CallEvent)] {
         stride(from: from, through: to, by: 2).flatMap { s in
-            detector.update(clients, cameraOn: camera, soundAt: sound(s).map { t0 + Double($0) }, at: t0 + Double(s)).map { (s, $0) }
+            detector.update(clients, cameraOn: camera, soundAt: sound(s).map { t0 + Double($0) }, declined: declined, at: t0 + Double(s)).map { (s, $0) }
         }
     }
 
@@ -106,6 +106,33 @@ import Testing
         // Stopped by hand, or the app is ignored: nothing to protect.
         _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
         #expect(run([Self.client("us.zoom.xos", input: false)], from: 32, to: 100).map(\.0) == [50])
+    }
+
+    @Test mutating func aCallStoppedByHandStaysOnThroughMute() {
+        // Check finding 4: the mic is free from 32 to 90 s, but the app still plays; nothing records.
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
+        #expect(run([Self.client("us.zoom.xos", input: false)], declined: [zoom], from: 32, to: 90).isEmpty)
+        #expect(run([Self.client("us.zoom.xos")], declined: [zoom], from: 92, to: 100).isEmpty)
+        #expect(detector.current == [zoom])
+    }
+
+    @Test mutating func aCallStoppedByHandIsOverSoonSoTheNextOneIsNew() {
+        // Check finding 3: stopped at 60 s, over at 62 s, the next Call from 76 s.
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 60)
+        #expect(run([], declined: [zoom], from: 62, to: 74).map(\.1) == [.ended(zoom, micFree: 6)])
+        #expect(run([Self.client("us.zoom.xos")], from: 76, to: 90).map(\.1) == [.started(zoom)])
+    }
+
+    @Test mutating func aShortGapDoesNotUndoAStopByHand() {
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
+        #expect(run([], declined: [zoom], from: 32, to: 34).isEmpty)
+        #expect(run([Self.client("us.zoom.xos")], declined: [zoom], from: 36, to: 60).isEmpty)
+    }
+
+    @Test mutating func stoppingOneCallLeavesTheOthersWaitAlone() {
+        let facetime = CallApp.named("com.apple.FaceTime")!
+        _ = run([Self.client("us.zoom.xos"), Self.client("com.apple.FaceTime")], from: 0, to: 30)
+        #expect(run([], declined: [zoom], from: 32, to: 60).map(\.1) == [.ended(zoom, micFree: 6), .ended(facetime, micFree: 20)])
     }
 
     @Test mutating func anotherAppsSoundDoesNotKeepACallOn() {

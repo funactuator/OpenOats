@@ -82,13 +82,16 @@ public enum CallEvent: Sendable, Equatable {
 ///
 /// Some apps let go of the mic on mute or hold while the other side talks on. So while the Call is being recorded it
 /// also goes on for as long as its app plays and there is sound, up to `maxWithoutMic`: a video in the same browser
-/// would otherwise keep it on for ever.
+/// would otherwise keep it on for ever. A Call whose recording the user stopped lasts as long as its app uses audio at all.
 public struct CallDetector: Sendable {
     public var confirmAfter: TimeInterval = 5
     public var endAfter: TimeInterval = 20
     /// Without the mic, a recorded Call ends after this long without sound: a pause in the talk is no hang-up.
     public var quietAfter: TimeInterval = 120
     public var maxWithoutMic: TimeInterval = 600
+    /// A Call the user stopped recording is over after this long with neither mic nor sound, so the app's next one is
+    /// a new Call. While muted it still plays, so it stays the Call they stopped.
+    public var declinedEndAfter: TimeInterval = 5
     private var candidates: [CallApp: Date] = [:]
     private var calls: [CallApp: Date] = [:] // → last time the app held the mic
     private var played: [CallApp: Date] = [:] // → last time an app on a Call had its output running
@@ -100,7 +103,9 @@ public struct CallDetector: Sendable {
     public var current: [CallApp] { calls.keys.sorted { $0.id < $1.id } }
 
     /// `soundAt`: when the running recording last heard the Mac play something, nil when nothing records.
-    public mutating func update(_ clients: [AudioClient], cameraOn: Bool = false, soundAt: Date? = nil, at now: Date) -> [CallEvent] {
+    /// `declined`: the Calls whose recording the user stopped.
+    public mutating func update(_ clients: [AudioClient], cameraOn: Bool = false, soundAt: Date? = nil,
+                                declined: Set<CallApp> = [], at now: Date) -> [CallEvent] {
         var input = Set<CallApp>(), output = Set<CallApp>()
         for client in clients {
             guard let app = CallApp.of(client.bundleID) else { continue }
@@ -117,7 +122,11 @@ public struct CallDetector: Sendable {
             let micFree = now.timeIntervalSince(lastInput)
             let playing = played[app].map { now.timeIntervalSince($0) < endAfter } ?? false
             let heard = soundAt.map { now.timeIntervalSince($0) < quietAfter } ?? false
-            guard micFree >= (playing && heard ? maxWithoutMic : endAfter) else { continue }
+            if declined.contains(app) {
+                guard now.timeIntervalSince(max(lastInput, played[app] ?? lastInput)) >= declinedEndAfter else { continue }
+            } else {
+                guard micFree >= (playing && heard ? maxWithoutMic : endAfter) else { continue }
+            }
             calls[app] = nil
             played[app] = nil
             events.append(.ended(app, micFree: micFree))

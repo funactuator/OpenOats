@@ -9,6 +9,7 @@ import OatsCore
 public final class CallWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.openoats.calls", qos: .utility)
     private let soundAt: @Sendable () -> Date?
+    private let declined: @Sendable () -> Set<CallApp>
     private let onSample: @Sendable ([CallEvent]) -> Void
     private var detector = CallWatcher.quickDetector()
     private var devices: [AudioDeviceID] = []
@@ -26,9 +27,12 @@ public final class CallWatcher: @unchecked Sendable {
     }
 
     /// `soundAt`: when the running recording last heard the Mac play something, nil when nothing records.
+    /// `declined`: the Calls whose recording the user stopped.
     /// `onSample` gets every sample's events, also when there are none.
-    public init(soundAt: @escaping @Sendable () -> Date? = { nil }, onSample: @escaping @Sendable ([CallEvent]) -> Void) {
+    public init(soundAt: @escaping @Sendable () -> Date? = { nil }, declined: @escaping @Sendable () -> Set<CallApp> = { [] },
+                onSample: @escaping @Sendable ([CallEvent]) -> Void) {
         self.soundAt = soundAt
+        self.declined = declined
         self.onSample = onSample
     }
 
@@ -73,7 +77,7 @@ public final class CallWatcher: @unchecked Sendable {
         guard running, current == round else { return }
         let clients = Self.audioClients()
         let cameraOn = clients.contains(where: \.input) && Self.cameraOn() // only ever backs up an app on the mic
-        onSample(detector.update(clients, cameraOn: cameraOn, soundAt: soundAt(), at: Date()))
+        onSample(detector.update(clients, cameraOn: cameraOn, soundAt: soundAt(), declined: declined(), at: Date()))
         queue.asyncAfter(deadline: .now() + Self.interval) { [weak self] in self?.sample(current) }
     }
 
