@@ -12,62 +12,73 @@ import Testing
         book.sections(entries).folders.first { $0.folder.id == folder }?.meetings.map(\.id) ?? []
     }
 
-    @Test func movingOneMeetingAlsoTakesItsNameOldAndNew() throws {
+    @Test func aMoveFilesOnlyThatMeeting() throws {
         var book = FolderBook()
         let work = try book.create("Work")
-        let all = [entry("a", "Standup"), entry("b", "standup "), entry("c", "Lunch")]
-        book.move(all[0], to: work, among: all)
-        #expect(ids(book, work, all) == ["a", "b"])
-        #expect(ids(book, work, all + [entry("d", "STANDUP")]) == ["a", "b", "d"])
-        #expect(book.sections(all).rest.map(\.id) == ["c"])
-        #expect(book.autoNames(in: work) == ["Standup"])
+        let all = [entry("a", "Standup"), entry("b", "Standup"), entry("c", "Standup"), entry("d", "Lunch")]
+        book.move(all[0], to: work)
+        #expect(ids(book, work, all + [entry("e", "Standup")]) == ["a"])
+        #expect(book.autoNames(in: work).isEmpty)
+        // The rest of the name still group on their own.
+        #expect(CallFolders.items(book.sections(all).rest).map(\.id) == ["folder:standup", "d"])
     }
 
-    @Test func theOwnersChoiceWinsOverTheName() throws {
+    @Test func yesTakesTheUnfiledAndLaterCallsOfTheName() throws {
         var book = FolderBook()
         let work = try book.create("Work"), home = try book.create("Home")
-        let all = [entry("a", "Asha"), entry("b", "Asha"), entry("c", "Asha")]
-        book.move(all[0], to: work, among: all)
-        book.takeOut(all[1])
-        #expect(ids(book, work, all) == ["a", "c"])
-        // The rule follows the newest choice; what it had filed stays.
-        book.move(all[1], to: home, among: all)
-        #expect(ids(book, work, all) == ["a", "c"])
-        #expect(ids(book, home, all) == ["b"])
-        #expect(ids(book, home, all + [entry("d", "Asha")]) == ["b", "d"])
-    }
-
-    @Test func autoAddTurnedOffForANameStaysOffAndMovesNothing() throws {
-        var book = FolderBook()
-        let work = try book.create("Work")
-        let all = [entry("a", "Asha"), entry("b", "Asha")]
-        book.move(all[0], to: work, among: all)
-        book.setAutoAdd(false, name: "Asha", folder: work, among: all)
-        let new = entry("c", "Asha")
-        #expect(ids(book, work, all + [new]) == ["a", "b"])
-        book.move(new, to: work, among: all + [new])
-        #expect(!book.autoAdds("Asha", to: work))
+        let all = [entry("a", "Asha"), entry("b", "asha "), entry("c", "Asha")]
+        book.move(all[2], to: home)
+        book.move(all[0], to: work)
+        #expect(book.asks(all[0], to: work))
         book.setAutoAdd(true, name: "Asha", folder: work, among: all)
-        #expect(book.autoAdds("asha", to: work))
+        #expect(!book.asks(all[0], to: work))
+        #expect(ids(book, work, all + [entry("d", "ASHA")]) == ["a", "b", "d"])
+        #expect(ids(book, home, all) == ["c"])
     }
 
-    @Test func autoAddTurnedOffForAFolder() throws {
+    @Test func offOrTakenOutEndsAutoAddAndMovesNothing() throws {
         var book = FolderBook()
         let work = try book.create("Work")
-        let all = [entry("a", "Asha"), entry("b", "Asha")]
-        book.move(all[0], to: work, among: all)
-        book.setAutoAdd(false, folder: work, among: all)
-        #expect(ids(book, work, all + [entry("c", "Asha")]) == ["a", "b"])
+        let all = [entry("a", "Asha"), entry("b", "Asha"), entry("c", "Asha")]
+        book.move(all[0], to: work)
+        book.setAutoAdd(true, name: "Asha", folder: work, among: all)
+        book.takeOut(all[1], among: all)
+        #expect(!book.autoAdds("Asha", to: work))
+        #expect(ids(book, work, all + [entry("d", "Asha")]) == ["a", "c"])
+        book.setAutoAdd(true, name: "Asha", folder: work, among: all)
+        book.setAutoAdd(false, name: "Asha", folder: work, among: all)
+        #expect(ids(book, work, all + [entry("d", "Asha")]) == ["a", "c"])
+    }
+
+    @Test func genericNamesAreNotAskedAbout() throws {
+        var book = FolderBook()
+        let work = try book.create("Work")
+        let fallback = MeetingFileWriter.fallbackTitle(Date(timeIntervalSince1970: 0))
+        for title in ["", "Meeting", "Zoom Meeting", "Google Meet", "WhatsApp call", fallback] {
+            #expect(!book.asks(entry("a", title), to: work), "\(title)")
+        }
+        #expect(book.asks(entry("a", "Asha Rao"), to: work))
     }
 
     @Test func removingAFolderOnlyUngroups() throws {
         var book = FolderBook()
         let work = try book.create("Work")
         let all = [entry("a", "Asha"), entry("b", "Asha")]
-        book.move(all[0], to: work, among: all)
+        book.setAutoAdd(true, name: "Asha", folder: work, among: all)
         book.remove(folder: work)
         #expect(book.folders.isEmpty)
         #expect(book.sections(all).rest == all)
+    }
+
+    @Test func searchMatchesMeetingAndFolderNames() throws {
+        var book = FolderBook()
+        let work = try book.create("Clients")
+        let all = [entry("a", "Ásha sync"), entry("b", "Lunch"), entry("c", "Vendor call")]
+        book.move(all[2], to: work)
+        #expect(book.search("asha SY", in: all).map(\.meeting.id) == ["a"])
+        #expect(book.search("client", in: all).map(\.meeting.id) == ["c"])
+        #expect(book.search("vendor clients", in: all).first?.folder == "Clients")
+        #expect(book.search("zzz", in: all).isEmpty)
     }
 
     @Test func folderNames() throws {
@@ -85,7 +96,8 @@ import Testing
         var book = FolderBook()
         let work = try book.create("Work")
         let all = [entry("a", "Asha"), entry("/n/b.md", "Asha")]
-        book.move(all[0], to: work, among: all)
+        book.move(all[0], to: work)
+        book.setAutoAdd(true, name: "Asha", folder: work, among: [all[0]])
         book.keep([all[1]])
         book.meetingRenamed(from: "/n/b.md", to: "/n/c.md")
         #expect(ids(book, work, [entry("/n/c.md", "Other")]) == ["/n/c.md"])

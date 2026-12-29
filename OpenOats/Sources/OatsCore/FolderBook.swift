@@ -2,20 +2,18 @@ import Foundation
 
 /// The folders the owner made, and which Meetings are in them. Only a view of the list: nothing moves on disk.
 ///
-/// A Meeting is where the owner put it (a pin). Without a pin, it follows the auto-add rule of its name, if one
-/// is on. Without both, it stays in the list as before (see `CallFolders`).
-public struct FolderBook: Codable, Equatable, Sendable {
-    public struct Folder: Codable, Equatable, Identifiable, Sendable {
+/// A Meeting is where the owner put it (a pin). Without a pin, it follows the auto-add rule of its name, if the
+/// owner said yes to one. Without both, it stays in the list as before (see `CallFolders`).
+public struct FolderBook: Codable, Hashable, Sendable {
+    public struct Folder: Codable, Hashable, Identifiable, Sendable {
         public let id: String
         public var name: String
-        /// Off: Meetings put here make no auto-add, and the folder's auto-adds do nothing.
-        public var autoAdd = true
     }
 
-    /// Auto-add for one Meeting name. `folder` nil: the owner turned it off for this name.
-    struct Rule: Codable, Equatable, Sendable {
+    /// Auto-add for one Meeting name. Off is no rule.
+    struct Rule: Codable, Hashable, Sendable {
         var name: String
-        var folder: String?
+        var folder: String
     }
 
     public enum NameError: LocalizedError, Equatable {
@@ -42,19 +40,34 @@ public struct FolderBook: Codable, Equatable, Sendable {
 
     public func folder(of entry: MeetingEntry) -> Folder? {
         if let pin = pins[entry.id] { return folder(pin) }
-        guard let id = rules[CallFolders.key(entry.title)]?.folder, let folder = folder(id), folder.autoAdd else { return nil }
-        return folder
+        return rules[CallFolders.key(entry.title)].flatMap { folder($0.folder) }
+    }
+
+    public struct Section {
+        public let folder: Folder
+        public let meetings: [MeetingEntry]
     }
 
     /// Every folder by name, empty ones too, each with its Meetings in the order of `entries`; and the other Meetings.
-    public func sections(_ entries: [MeetingEntry]) -> (folders: [(folder: Folder, meetings: [MeetingEntry])], rest: [MeetingEntry]) {
+    public func sections(_ entries: [MeetingEntry]) -> (folders: [Section], rest: [MeetingEntry]) {
         var inside: [String: [MeetingEntry]] = [:]
         var rest: [MeetingEntry] = []
         for entry in entries {
             if let folder = folder(of: entry) { inside[folder.id, default: []].append(entry) } else { rest.append(entry) }
         }
         let sorted = folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return (sorted.map { ($0, inside[$0.id] ?? []) }, rest)
+        return (sorted.map { Section(folder: $0, meetings: inside[$0.id] ?? []) }, rest)
+    }
+
+    /// The Meetings whose name or folder name holds every word of `query` (case and accents don't matter), in the
+    /// order of `entries`, each with its folder's name. Transcripts are not searched.
+    public func search(_ query: String, in entries: [MeetingEntry]) -> [(meeting: MeetingEntry, folder: String?)] {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return entries.compactMap { entry in
+            let folder = folder(of: entry)?.name
+            let text = entry.title + "\n" + (folder ?? "")
+            return words.allSatisfy { text.localizedStandardContains($0) } ? (entry, folder) : nil
+        }
     }
 
     /// The new folder's id. A name that exists already gives that folder.
@@ -81,20 +94,34 @@ public struct FolderBook: Codable, Equatable, Sendable {
         rules = rules.filter { $0.value.folder != id }
     }
 
-    /// The owner's choice for one Meeting. Also turns on auto-add for its name, unless the owner turned that off.
-    /// `entries` is the whole list: what the old rule had filed stays where it is.
-    public mutating func move(_ entry: MeetingEntry, to id: String, among entries: [MeetingEntry]) {
-        guard let target = folder(id) else { return }
-        let key = CallFolders.key(entry.title)
-        let rule = rules[key]
-        if !key.isEmpty, target.autoAdd, rule == nil || (rule?.folder != nil && rule?.folder != id) {
-            keep(entries) { CallFolders.key($0.title) == key }
-            rules[key] = Rule(name: entry.title, folder: id)
-        }
-        pins[entry.id] = id
+    /// The owner's choice for one Meeting. It turns no auto-add on.
+    public mutating func move(_ entry: MeetingEntry, to id: String) {
+        if folder(id) != nil { pins[entry.id] = id }
     }
 
-    public mutating func takeOut(_ entry: MeetingEntry) { pins[entry.id] = "" }
+    /// A name that says nothing about who the call is with, so it must not file later calls.
+    public static func isGeneric(_ entry: MeetingEntry) -> Bool {
+        let apps = ["zoom", "google meet", "meet", "microsoft teams", "teams", "slack", "huddle", "whatsapp", "facetime",
+                    "webex", "phone", "video"]
+        let names = ["", "meeting", "call", "untitled", "untitled meeting", "recording", "imported audio",
+                     CallFolders.key(MeetingFileWriter.fallbackTitle(entry.date))]
+            + apps.flatMap { [$0, "\($0) call", "\($0) meeting"] }
+        return names.contains(CallFolders.key(entry.title))
+    }
+
+    /// After a move to this folder: should the owner be asked about later calls with this name?
+    public func asks(_ entry: MeetingEntry, to id: String) -> Bool {
+        folder(id) != nil && !Self.isGeneric(entry) && !autoAdds(entry.title, to: id)
+    }
+
+    public mutating func takeOut(_ entry: MeetingEntry, among entries: [MeetingEntry]) {
+        let key = CallFolders.key(entry.title)
+        if let from = folder(of: entry), rules[key]?.folder == from.id {
+            keep(entries) { CallFolders.key($0.title) == key }
+            rules[key] = nil
+        }
+        pins[entry.id] = ""
+    }
 
     /// Pins the Meetings that are in a folder only by their name, so a change of rule or name doesn't move them.
     public mutating func keep(_ entries: [MeetingEntry], where matches: (MeetingEntry) -> Bool = { _ in true }) {
@@ -111,7 +138,7 @@ public struct FolderBook: Codable, Equatable, Sendable {
 
     /// Does a new Meeting with this name go to this folder?
     public func autoAdds(_ title: String, to id: String) -> Bool {
-        rules[CallFolders.key(title)]?.folder == id && folder(id)?.autoAdd == true
+        rules[CallFolders.key(title)]?.folder == id
     }
 
     /// The names this folder has auto-add for.
@@ -119,20 +146,12 @@ public struct FolderBook: Codable, Equatable, Sendable {
         rules.values.filter { $0.folder == id }.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// Turns auto-add for one name on (to this folder) or off (everywhere). Filed Meetings stay where they are.
+    /// Turns auto-add for one name to this folder on or off. Filed Meetings stay where they are.
     public mutating func setAutoAdd(_ on: Bool, name: String, folder id: String, among entries: [MeetingEntry]) {
         let key = CallFolders.key(name)
-        guard !key.isEmpty, folder(id) != nil else { return }
+        guard !key.isEmpty, folder(id) != nil, on || rules[key]?.folder == id else { return }
         keep(entries) { CallFolders.key($0.title) == key }
-        rules[key] = Rule(name: name, folder: on ? id : nil)
-        if on, let i = folders.firstIndex(where: { $0.id == id }) { folders[i].autoAdd = true }
-    }
-
-    public mutating func setAutoAdd(_ on: Bool, folder id: String, among entries: [MeetingEntry]) {
-        guard let i = folders.firstIndex(where: { $0.id == id }) else { return }
-        let before = self
-        if !on { keep(entries) { before.folder(of: $0)?.id == id } }
-        folders[i].autoAdd = on
+        rules[key] = on ? Rule(name: name, folder: id) : nil
     }
 
     private static func clean(_ name: String) throws -> String {
