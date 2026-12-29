@@ -127,7 +127,7 @@ struct MeetingsWindow: View {
 
     @ViewBuilder private var detail: some View {
         if entries.isEmpty {
-            EmptyMeetings(hotkey: Hotkey.saved?.label, start: model.recorder == nil ? { model.start() } : nil)
+            EmptyMeetings(hotkey: Hotkey.saved?.label, start: model.recorder == nil && !model.starting ? { model.start() } : nil)
         } else if let entry = selected {
             MeetingDetail(
                 entry: entry, recording: model.recorder?.folder.id == entry.id, renaming: renaming == entry.id,

@@ -120,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @MainActor func applicationWillTerminate(_ notification: Notification) {
         AppModel.shared.stopProcessingChild()
-        _ = try? AppModel.shared.recorder?.stop()
+        AppModel.shared.closeRecording()
     }
 
     /// Opening the app again (Finder, Spotlight) shows the window.

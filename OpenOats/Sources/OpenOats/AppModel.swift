@@ -22,6 +22,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var recorder: Recorder? {
         didSet { running.withLock { [recorder] in $0.recorder = recorder } }
     }
+    /// A recording was asked for and isn't there yet: Core Audio can take seconds.
+    @Published private(set) var starting = false
+    /// Tells the start under way from one that was stopped meanwhile.
+    private var attempt = 0
+    private var busy: Bool { recorder != nil || starting }
+    /// When the recording started, or was asked for while it is starting.
     @Published private(set) var startedAt: Date?
     @Published private(set) var queue: [QueuedMeeting] = []
     @Published private(set) var processingID: String?
@@ -41,7 +47,8 @@ final class AppModel: ObservableObject {
         didSet { running.withLock { [rule] in $0.declined = rule.declined } }
     }
     private var silenceAlarm = SilenceAlarm()
-    private var hangWatchdog: HangWatchdog?
+    private var hangWatchdogs: [HangWatchdog] = []
+    private let lane = RecorderLane()
     /// Reads who the Call being recorded is with.
     private var namer: CallNamer?
     /// The recording in progress, for threads that must not wait for the main one.
@@ -130,7 +137,8 @@ final class AppModel: ObservableObject {
     private func watchForHangs() {
         let app = Bundle.main.bundlePath
         guard app.hasSuffix(".app") else { return }
-        hangWatchdog = HangWatchdog(mayAct: { [running] in !running.withLock { $0 }.worthKeeping }) { [kept] in
+        let mayAct: @Sendable () -> Bool = { [running] in !running.withLock { $0 }.worthKeeping }
+        let restart: @Sendable () -> Void = { [kept] in
             if kept.withLock({ $0 }) { _exit(1) } // `oats keep-open` opens it again
             let relaunch = Process()
             relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -138,7 +146,11 @@ final class AppModel: ObservableObject {
             try? relaunch.run()
             _exit(1)
         }
-        hangWatchdog?.start()
+        // A start or stop that never returns blocks every later recording too. Trying to start can rightly take 9 s and
+        // more, so it gets longer.
+        hangWatchdogs = [HangWatchdog(mayAct: mayAct, onHang: restart),
+                         HangWatchdog(watching: lane.queue, limit: 40, mayAct: mayAct, onHang: restart)]
+        hangWatchdogs.forEach { $0.start() }
     }
 
     /// Closing the lid (or any sleep) ends the recording, and the Meeting is processed like any other: the `oats`
@@ -156,7 +168,9 @@ final class AppModel: ObservableObject {
 
     func systemWillSleep() {
         quietUntil = uptime + 60 // doesn't count time asleep; waking up ends it sooner
-        guard recorder != nil else { return }
+        // The Mac sleeps once this returns; the recording must be closed by then. Less than the hang limit.
+        defer { lane.wait(atMost: 10) }
+        guard busy else { return }
         finishRecording()
         stoppedForSleep = true
         Notifier.post("Recording stopped", "Your Mac went to sleep. The meeting will be processed as usual.")
@@ -190,9 +204,9 @@ final class AppModel: ObservableObject {
 
     /// Records a Call from its prompt or the menu, if it is still on.
     func record(_ call: CallApp) {
-        guard calls.contains(call), recorder == nil else { return }
+        guard calls.contains(call), !busy else { return }
         rule.startedByUser(during: [call])
-        if let error = begin(call) { startFailed(error) }
+        begin(call)
     }
 
     /// "Don't Ask for <app>": its Calls are left alone until Settings asks again.
@@ -210,13 +224,9 @@ final class AppModel: ObservableObject {
         }
         if let recorder, recordingCall != nil { warnAboutSilence(recorder) }
         // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
-        guard recorder == nil, settings.consentAcknowledged, uptime >= quietUntil,
+        guard !busy, settings.consentAcknowledged, uptime >= quietUntil,
               let call = rule.callToRecord(calls, active: active, at: uptime) else { return }
-        if let error = begin(call) {
-            if rule.failed(at: uptime) { startFailed(error, retrying: true) }
-        } else {
-            Notifier.post("Recording started", "\(call.name) call.")
-        }
+        begin(call, byItself: true)
     }
 
     private func warnAboutSilence(_ recorder: Recorder) {
@@ -235,15 +245,15 @@ final class AppModel: ObservableObject {
             guard !settings.load().ignoredCallApps.contains(call.id), !calls.contains(call) else { return }
             calls.append(call)
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
-            if recorder == nil, !settings.consentAcknowledged { CallPrompt.post(call) }
+            if !busy, !settings.consentAcknowledged { CallPrompt.post(call) }
             // A recording started by hand just before a Call belongs to it, and ends with it. One that was already
             // running is something else (a room meeting): a Call in it must not end or cut it.
-            if recorder != nil, recordingCall == nil, let startedAt, Date().timeIntervalSince(startedAt) < 60 { tie(to: call) }
+            if busy, recordingCall == nil, let startedAt, Date().timeIntervalSince(startedAt) < 60 { tie(to: call) }
         case let .ended(call, micFree):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])
             rule.ended(call, remaining: calls)
-            guard call == recordingCall, recorder != nil else { return }
+            guard call == recordingCall, busy else { return }
             // The end is only known after a wait, which was recorded too: cut it, keeping about 2 s.
             // Not while another Call is on, whose audio that would be. The Recorder keeps what may be the Call's sound.
             finishRecording(droppingLast: calls.isEmpty ? max(0, micFree - 2) : 0)
@@ -251,67 +261,97 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func toggleRecording() { recorder == nil ? start() : stop() }
+    func toggleRecording() { busy ? stop() : start() }
 
     /// The user's Start.
     func start() {
-        guard recorder == nil else { return }
+        guard !busy else { return }
         rule.startedByUser(during: calls)
-        if let error = begin(calls.last) { startFailed(error) }
+        begin(calls.last)
     }
 
     /// The user's Stop: the Calls on now aren't recorded again by themselves.
     func stop() {
-        guard recorder != nil else { return }
+        guard busy else { return }
         rule.stoppedByUser(during: calls)
         finishRecording()
     }
 
-    /// Starts recording, for `call` if there is one. Returns what went wrong.
-    private func begin(_ call: CallApp?) -> (any Error)? {
-        do {
-            // `OATS_FAKE_CAPTURE=1` (UI smoke suite): a test tone instead of the mic and system audio.
-            let source: any CaptureSource = Self.fakeCapture ? ToneSource()
-                : LiveCapture { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
-            recorder = try Recorder.start(store: store, source: source, language: settings.load().meetingLanguage,
-                                          onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
-        } catch { return error }
+    /// Starts recording, for `call` if there is one; `began` hears how it went. `byItself`: the user didn't ask.
+    private func begin(_ call: CallApp?, byItself: Bool = false) {
+        attempt += 1
+        starting = true
         startedAt = Date()
-        silenceAlarm = SilenceAlarm()
+        recordingCall = call
         CallPrompt.withdraw(calls)
-        _ = namer?.finish()
-        namer = nil
-        if let call { tie(to: call) }
-        return nil
+        // `OATS_FAKE_CAPTURE=1` (UI smoke suite): a test tone instead of the mic and system audio.
+        let source: any CaptureSource = Self.fakeCapture ? ToneSource()
+            : LiveCapture { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
+        lane.start { [store, lane, language = settings.load().meetingLanguage] in
+            try Recorder.start(store: store, source: source, language: language,
+                               onEvent: { event in lane.afterwards { AppModel.shared.handle(event) } })
+        } then: { [attempt] result in
+            AppModel.shared.began(result, attempt, call, byItself: byItself)
+        }
+    }
+
+    private func began(_ result: Result<Recorder, any Error>, _ attempt: Int, _ call: CallApp?, byItself: Bool) {
+        // Stopped, or its Call ended, before it was there: the lane stops it next, and its Meeting comes from there.
+        guard starting, attempt == self.attempt else { return }
+        starting = false
+        switch result {
+        case let .success(recorder):
+            self.recorder = recorder
+            startedAt = Date()
+            silenceAlarm = SilenceAlarm()
+            if let recordingCall { tie(to: recordingCall) }
+            if byItself, let call { Notifier.post("Recording started", "\(call.name) call.") }
+        case let .failure(error):
+            startedAt = nil
+            recordingCall = nil
+            if !byItself { startFailed(error) } else if rule.failed(at: uptime) { startFailed(error, retrying: true) }
+        }
     }
 
     /// The recording is this Call's: it ends with it and is named after it.
     private func tie(to call: CallApp) {
         recordingCall = call
+        guard let recorder else { return } // still starting; `began` comes back here
         _ = namer?.finish()
-        namer = CallNamer(call) { [recorder] in recorder?.name($0) }
+        namer = CallNamer(call) { recorder.name($0) }
     }
 
     private func startFailed(_ error: any Error, retrying: Bool = false) {
         Notifier.post("Couldn't start recording", error.localizedDescription + (retrying ? " Trying again while the call is on." : ""))
     }
 
+    /// Ends the recording that is on or starting. The app is ready for the next one at once; that waits in the lane.
     private func finishRecording(droppingLast tail: TimeInterval = 0) {
-        guard let recorder else { return }
-        self.recorder = nil
+        guard busy else { return }
+        let seen = letGo()
+        lane.stop(droppingLast: tail) { folder, error in
+            if let error { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
+            guard let folder else { return } // it never started
+            AppModel.shared.name(folder, seen)
+            AppModel.shared.queueRecorded(folder)
+        }
+    }
+
+    /// Nothing records any more, as far as the app is concerned. Returns what was seen of the Call's name.
+    private func letGo() -> (name: String?, titles: [String])? {
+        defer { namer = nil }
+        recorder = nil
+        starting = false
         startedAt = nil
         lowDiskSpace = nil
         recordingCall = nil
-        do { try recorder.stop(droppingLast: tail) } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
-        nameFromWindow(recorder.folder)
-        queueRecorded(recorder.folder)
+        return namer?.finish()
     }
 
     /// Titles the Meeting after the Call's window, ahead of the calendar. Without a name, the titles seen are kept
     /// beside the tracks, to tell which app's window to learn.
-    private func nameFromWindow(_ folder: MeetingFolder) {
-        guard let seen = namer?.finish() else { return }
-        namer = nil
+    private func name(_ folder: MeetingFolder, _ seen: (name: String?, titles: [String])?) {
+        guard let seen else { return }
         if let name = seen.name {
             _ = try? folder.updateStatus { $0.title = $0.title ?? name }
         } else if !seen.titles.isEmpty {
@@ -414,11 +454,7 @@ final class AppModel: ObservableObject {
             var tell = true
             if recorder?.folder == folder {
                 tell = rule.broke(after: startedAt.map { Date().timeIntervalSince($0) } ?? 0, at: uptime)
-                recorder = nil
-                startedAt = nil
-                lowDiskSpace = nil
-                recordingCall = nil
-                nameFromWindow(folder)
+                name(folder, letGo())
             }
             if tell { Notifier.post("Recording stopped", reason) }
             queueRecorded(folder)
@@ -525,6 +561,9 @@ final class AppModel: ObservableObject {
         try? keeperPipe?.fileHandleForWriting.write(contentsOf: KeepOpen.quitMessage)
         child?.terminate()
     }
+
+    /// On quit; the Meeting stays `processing` and resumes on next launch. Waits less than the hang limit.
+    func closeRecording() { lane.close(atMost: 15) }
 
     /// The API keys of the saved backends, for the child's stdin.
     private func passedSecrets() -> Data {

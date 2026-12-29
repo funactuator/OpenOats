@@ -66,12 +66,12 @@ struct MenuView: View {
                 OatMark(size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("OpenOats").font(Theme.uiStrong).foregroundStyle(Theme.ink)
-                    Text(model.calls.last.map { "\($0.name) is on a call" }
+                    Text(model.starting ? "Starting to record…" : model.calls.last.map { "\($0.name) is on a call" }
                         ?? (model.queue.isEmpty ? "Ready when you are" : "Processing in the background"))
                         .font(Theme.meta).foregroundStyle(Theme.ink2)
                 }
             }
-            startStop(recording: false)
+            startStop(recording: model.starting) // while starting, it stops
         }
     }
 
