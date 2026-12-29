@@ -27,6 +27,12 @@ public protocol CaptureSource: Sendable {
     /// `deliver` may be called on any thread.
     func start(_ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws
     func stop()
+    /// Called before `start`: where the raw mic goes while the Mic track is a processed one. Any thread.
+    func onRawMic(_ deliver: @escaping @Sendable (RawMicAudio) -> Void)
+}
+
+extension CaptureSource {
+    public func onRawMic(_ deliver: @escaping @Sendable (RawMicAudio) -> Void) {}
 }
 
 public enum RecorderEvent: Sendable {
@@ -53,6 +59,8 @@ public final class Recorder: @unchecked Sendable {
     public static let startMinimum: Int64 = 1_000_000_000
     public static let warnBelow: Int64 = 500_000_000
     public static let stopBelow: Int64 = 200_000_000
+    /// Below this the raw mic (0.7 GB an hour) is given up, so it never ends a recording early: hours of tracks still fit.
+    static let rawMicNeeds: Int64 = 5_000_000_000
     /// Timestamp jitter tolerated before writing silence (gap) or dropping overlap: 100 ms.
     static let slack = Int(TrackAudio.sampleRate / 10)
 
@@ -65,6 +73,7 @@ public final class Recorder: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var startTime: TimeInterval = 0
     private var writers: [Track: Writer] = [:]
+    private var rawMic: RawMicWriter?
     private var lock: MeetingLock?
     /// Written on the recorder queue, read by the level meters without waiting on it.
     private let trackLevels = OSAllocatedUnfairLock(initialState: [Track: Float]())
@@ -80,7 +89,7 @@ public final class Recorder: @unchecked Sendable {
     static let soundPeak: UInt16 = 32
     private var warned = false
     /// Free-space answers in a row below `warnBelow` and `stopBelow`. macOS now and then says 0 for a disk with room.
-    private var lowAnswers = 0, fullAnswers = 0
+    private var lowAnswers = 0, fullAnswers = 0, scarceAnswers = 0
     static let answersNeeded = 3
     private var finished = false
 
@@ -129,6 +138,9 @@ public final class Recorder: @unchecked Sendable {
 
     private func begin(flushInterval: TimeInterval) throws {
         startTime = clock()
+        let rawMic = RawMicWriter(folder: folder.url, startTime: startTime)
+        self.rawMic = rawMic
+        source.onRawMic { rawMic.append($0) }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + flushInterval, repeating: flushInterval)
         timer.setEventHandler { [weak self] in self?.flush() }
@@ -169,10 +181,15 @@ public final class Recorder: @unchecked Sendable {
     @discardableResult
     public func stop(droppingLast tail: TimeInterval = 0) throws -> MeetingFolder {
         source.stop()
+        var cutTo: Int?
+        // After the tracks are safe, whether or not that went well.
+        defer { rawMic?.finish(cutTo: cutTo) }
         try queue.sync {
             guard !finished else { return }
             try padStoppedTracks()
-            try finish(droppedTail: tail > 0 ? drop(tail) : 0)
+            let dropped = tail > 0 ? try drop(tail) : 0
+            if dropped > 0 { cutTo = writers.values.map(\.written).max() }
+            try finish(droppedTail: dropped)
         }
         return folder
     }
@@ -239,6 +256,8 @@ public final class Recorder: @unchecked Sendable {
             try sync()
             fullAnswers = free < Self.stopBelow ? fullAnswers + 1 : 0
             lowAnswers = free < Self.warnBelow ? lowAnswers + 1 : 0
+            scarceAnswers = free < Self.rawMicNeeds ? scarceAnswers + 1 : 0
+            if scarceAnswers == Self.answersNeeded { rawMic?.abandon() }
             if fullAnswers >= Self.answersNeeded {
                 try finish()
                 stopped("Recording stopped: the disk is almost full.")
@@ -255,8 +274,9 @@ public final class Recorder: @unchecked Sendable {
     /// The recording ended by itself: lets go of the mic and the Mac's sound, then says so, so whatever starts next
     /// finds them free. Off the recorder queue, which capture may be waiting for.
     private func stopped(_ reason: String) {
-        DispatchQueue.global(qos: .userInitiated).async { [source, onEvent, folder] in
+        DispatchQueue.global(qos: .userInitiated).async { [source, onEvent, folder, rawMic] in
             source.stop()
+            rawMic?.finish(cutTo: nil)
             onEvent(.stopped(folder, reason: reason))
         }
     }

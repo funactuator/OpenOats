@@ -14,6 +14,8 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
     private let onProblem: @Sendable (String) -> Void
     private lazy var mic = MicCapture(queue: queue)
     private let system = SystemAudioCapture()
+    private let rawMic = RawMicCapture()
+    private var deliverRaw: (@Sendable (RawMicAudio) -> Void)?
     private var deliver: (@Sendable (CapturedAudio) -> Void)?
     private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     private var pending: [Track: DispatchWorkItem] = [:]
@@ -38,6 +40,8 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
     public init(onProblem: @escaping @Sendable (String) -> Void = { _ in }) {
         self.onProblem = onProblem
     }
+
+    public func onRawMic(_ deliver: @escaping @Sendable (RawMicAudio) -> Void) { queue.sync { deliverRaw = deliver } }
 
     public func start(_ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
         try queue.sync {
@@ -91,6 +95,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
         pending = [:]
         watchdog?.cancel()
         watchdog = nil
+        rawMic.follow(nil, nil)
         mic.stop()
         system.stop()
         if assertion != 0 { IOPMAssertionRelease(assertion) }
@@ -153,6 +158,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
     private func checkStalls() {
         let silent = mic.activity.age
         mic.updateGain()
+        rawMic.check()
         // A Bluetooth headset profile switch can rebind the input unit with no notification, leaving the engine running
         // and silent; a silent mic no longer bound the way its tap was made is rebuilt now, as a route change. A fresh
         // engine reads its binding back, so it is never rebound.
@@ -184,6 +190,8 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
     }
 
     private func startMic() throws {
+        // Only beside a voice-processed Mic track: a plain one is the raw mic.
+        defer { rawMic.follow(mic.processed ? mic.device : nil, deliverRaw) }
         guard let deliver else { return }
         guard let device = AudioDevices.fallbackMic(excluding: stalledMics) ?? AudioDevices.defaultInput else {
             mic.stop()

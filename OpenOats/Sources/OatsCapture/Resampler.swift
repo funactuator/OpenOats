@@ -20,8 +20,15 @@ final class Resampler: @unchecked Sendable {
 
     /// `hostTime` in mach host ticks, 0 if unknown. Called on one capture thread at a time.
     func convert(_ buffer: AVAudioPCMBuffer, hostTime: UInt64) {
+        guard var (samples, start) = resample(buffer, hostTime: hostTime) else { return }
+        gain.apply(to: &samples, rate: TrackAudio.sampleRate, on: tooQuiet())
+        deliver(CapturedAudio(track: track, floats: samples, hostTime: start))
+    }
+
+    /// The buffer at the Track rate, not lifted, and when its first sample was captured.
+    func resample(_ buffer: AVAudioPCMBuffer, hostTime: UInt64) -> ([Float], TimeInterval)? {
         let rate = buffer.format.sampleRate
-        guard buffer.frameLength > 0, rate > 0 else { return }
+        guard buffer.frameLength > 0, rate > 0 else { return nil }
         let start = hostTime > 0 ? AVAudioTime.seconds(forHostTime: hostTime)
             : ProcessInfo.processInfo.systemUptime - Double(buffer.frameLength) / rate
         if converter?.inputFormat != buffer.format {
@@ -30,17 +37,15 @@ final class Resampler: @unchecked Sendable {
             converter?.primeMethod = .none
         }
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * TrackAudio.sampleRate / rate) + 64
-        guard let converter, let out = AVAudioPCMBuffer(pcmFormat: Self.target, frameCapacity: capacity) else { return }
+        guard let converter, let out = AVAudioPCMBuffer(pcmFormat: Self.target, frameCapacity: capacity) else { return nil }
         nonisolated(unsafe) var fed = false
         _ = converter.convert(to: out, error: nil) { _, status in
             status.pointee = fed ? .noDataNow : .haveData
             defer { fed = true }
             return fed ? nil : buffer
         }
-        guard out.frameLength > 0, let data = out.floatChannelData else { return }
-        var samples = Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
-        gain.apply(to: &samples, rate: TrackAudio.sampleRate, on: tooQuiet())
-        deliver(CapturedAudio(track: track, floats: samples, hostTime: start))
+        guard out.frameLength > 0, let data = out.floatChannelData else { return nil }
+        return (Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength))), start)
     }
 }
 

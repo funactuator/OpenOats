@@ -210,5 +210,6 @@ public enum Processing {
                 try FileManager.default.removeItem(at: file)
             }
         }
+        RawMic.finish(in: folder.url, keep: keep)
     }
 }

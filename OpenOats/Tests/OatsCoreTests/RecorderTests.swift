@@ -14,6 +14,11 @@ final class FakeSource: CaptureSource, @unchecked Sendable {
 
     func start(_ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws { lock.withLock { self.deliver = deliver } }
     func stop() { lock.withLock { deliver = nil; _stops += 1 } }
+    private var raw: (@Sendable (RawMicAudio) -> Void)?
+    func onRawMic(_ deliver: @escaping @Sendable (RawMicAudio) -> Void) { lock.withLock { raw = deliver } }
+    func sendRaw(_ value: Float, seconds: Double, at: Double) {
+        lock.withLock { raw }?(RawMicAudio(samples: Array(repeating: value, count: Int(seconds * 48_000)), hostTime: 1000 + at))
+    }
     private var _stops = 0
     var stops: Int { lock.withLock { _stops } }
 
