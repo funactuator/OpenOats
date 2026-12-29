@@ -20,6 +20,10 @@ public enum CleanAudio {
 
     public static func url(besides mic: URL) -> URL { mic.deletingLastPathComponent().appendingPathComponent(fileName) }
 
+    /// Seconds a clean-up of a Meeting this long may take: far more than it needs, also on a busy Mac. One that is
+    /// ended leaves its `.partial` files; the next try writes over them, and they go with the Meeting.
+    public static func timeLimit(for duration: TimeInterval) -> TimeInterval { 600 + 3 * duration }
+
     /// Writes the cleaned copy next to the tracks and returns it; an existing one is returned as is. It appears
     /// only when complete. Memory use doesn't grow with the Meeting's length beyond one flag per 20 ms.
     @discardableResult

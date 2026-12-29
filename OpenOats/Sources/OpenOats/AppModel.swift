@@ -507,14 +507,11 @@ final class AppModel: ObservableObject {
         return process
     }
 
-    /// Echo clean-up for playback, each in its own `oats clean` child.
+    /// Echo clean-up for playback, each in its own `oats clean` child, which gets a time limit: the next one waits for it.
     static let cleaner = AudioCleaner { mic, system in
-        await withCheckedContinuation { (exited: CheckedContinuation<Void, Never>) in
-            let process = oatsChild("clean", mic.path, system.path)
-            process.qualityOfService = .utility // the user may be waiting for it in the player
-            process.terminationHandler = { _ in exited.resume() }
-            do { try process.run() } catch { exited.resume() }
-        }
+        let process = oatsChild("clean", mic.path, system.path)
+        process.qualityOfService = .utility // the user may be waiting for it in the player
+        _ = await process.runToEnd(atMost: CleanAudio.timeLimit(for: TrackAudio.duration(of: mic)))
     }
 
     /// Fetches the on-device model now, so the first Meeting doesn't wait for it.
