@@ -10,6 +10,8 @@ final class SystemAudioCapture {
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
     let activity = Activity()
+    /// A tap is running, delivering or not.
+    private(set) var started = false
 
     /// Builds a fresh tap on the current default output device, replacing any running one.
     func start(_ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
@@ -19,7 +21,9 @@ final class SystemAudioCapture {
             stop()
             if attempt > 0 { usleep(200_000) }
             do {
-                return try attemptStart(deliver)
+                try attemptStart(deliver)
+                started = true
+                return
             } catch let error as CaptureError where error.isTransient {
                 lastError = error
             } catch {
@@ -95,6 +99,7 @@ final class SystemAudioCapture {
 
     /// Tears everything down; on every path, or private aggregate devices leak until coreaudiod restarts.
     func stop() {
+        started = false
         if aggregate != kAudioObjectUnknown {
             if let ioProc {
                 AudioDeviceStop(aggregate, ioProc)

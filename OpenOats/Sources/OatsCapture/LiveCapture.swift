@@ -24,6 +24,13 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
     private var routeChangedAt = -TimeInterval.infinity
     private var micRebuiltAt = -TimeInterval.infinity
     private var lastProblem: [Track: String] = [:]
+    /// Rebuilds of the System track in a row that brought no audio.
+    private var systemTries = 0
+    /// System audio has come through on this Mac before, so no permission prompt can be waiting for an answer.
+    private var systemHasWorked: Bool {
+        get { UserDefaults.standard.bool(forKey: "systemAudioHasWorked") }
+        set { UserDefaults.standard.set(newValue, forKey: "systemAudioHasWorked") }
+    }
     private var assertion: IOPMAssertionID = 0
 
     /// `onProblem` gets trouble that doesn't stop the recording (a mic that can't start, a track that can't be rebuilt),
@@ -37,25 +44,31 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
             guard self.deliver == nil else { return }
             self.deliver = deliver
             // A mic that can't start (input mid Bluetooth A2DP ↔ HFP switch) doesn't lose the meeting: record system
-            // audio and let the watchdog retry the mic. No system audio is fatal.
-            var micProblem: String?
-            do { try startMic() } catch { micProblem = error.localizedDescription }
-            do { try system.start(deliver) } catch {
+            // audio and let the watchdog retry the mic, and the other way round: one side is better than none.
+            var problems: [Track: any Error] = [:]
+            do { try startMic() } catch { problems[.mic] = error }
+            do { try system.start(deliver) } catch { problems[.system] = error }
+            if let error = problems[.system], problems[.mic] != nil {
                 teardown()
                 throw error
             }
-            if let micProblem {
-                lastProblem[.mic] = micProblem
-                onProblem(micProblem)
+            for (track, error) in problems {
+                lastProblem[track] = error.localizedDescription
+                onProblem(error.localizedDescription)
             }
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                         "OpenOats is recording a meeting" as CFString, &assertion)
-            listen(kAudioHardwarePropertyDefaultInputDevice) { $0.routeChanged(rebuildMic: true) }
+            listen(kAudioHardwarePropertyDefaultInputDevice) {
+                $0.mic.devicesChanged()
+                $0.routeChanged(rebuildMic: true)
+            }
             // The tap is bound to the output device's UID. Output changes (Bluetooth A2DP ↔ HFP) can also silence the
             // mic; rebuilding it here would cost ~0.5 s of speech each time, so the watchdog handles that, with every mic
             // eligible again.
             listen(kAudioHardwarePropertyDefaultOutputDevice) {
+                $0.mic.devicesChanged()
                 $0.routeChanged(rebuildMic: false)
+                $0.systemTries = 0
                 $0.rebuild(.system, deviceChanged: true)
             }
             let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -136,11 +149,10 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
     }
 
     /// CoreAudio can announce a new default device before a Bluetooth device has finished connecting, or a mic can go
-    /// silent after an HFP switch, with no further notification. Rebuild whatever stopped delivering. The tap only
-    /// delivers while the output device runs, so an idle one isn't stalled; nor is one that never delivered (the
-    /// system-audio permission prompt may be up, and Core Audio blocks teardown until it is answered).
+    /// silent after an HFP switch, with no further notification. Rebuild whatever stopped delivering.
     private func checkStalls() {
         let silent = mic.activity.age
+        mic.updateGain()
         // A Bluetooth headset profile switch can rebind the input unit with no notification, leaving the engine running
         // and silent; a silent mic no longer bound the way its tap was made is rebuilt now, as a route change. A fresh
         // engine reads its binding back, so it is never rebound.
@@ -148,14 +160,27 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
             routeChanged(rebuildMic: true)
         } else if silent >= Self.stallAfter, pending[.mic] == nil {
             if Self.blamesMic(silentFor: silent, sinceRouteChange: ProcessInfo.processInfo.systemUptime - routeChangedAt) {
-                stalledMics.insert(mic.device)
+                // Voice processing is to blame before the mic is.
+                if mic.processed { mic.giveUpVoiceProcessing() } else { stalledMics.insert(mic.device) }
             }
             rebuild(.mic, deviceChanged: false)
         }
         let outputRunning = AudioDevices.defaultOutput.flatMap { AudioDevices.value($0, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) } == 1
-        if system.activity.delivered, system.activity.age >= Self.stallAfter, pending[.system] == nil, outputRunning {
+        let delivered = system.activity.delivered, age = system.activity.age
+        if delivered, !systemHasWorked { systemHasWorked = true }
+        if system.activity.flowing, age < 1 { systemTries = 0 }
+        if pending[.system] == nil, Self.rebuildsSystem(started: system.started, hasWorked: delivered || systemHasWorked,
+                                                        silentFor: age, outputRunning: outputRunning, tries: systemTries) {
+            systemTries += 1
             rebuild(.system, deviceChanged: false)
         }
+    }
+
+    /// A tap that couldn't start is tried again. A running one only delivers while the output device runs, so an idle one
+    /// isn't stalled; nor is one on a Mac where none ever delivered (the system-audio permission prompt may be up, and
+    /// Core Audio blocks teardown until it is answered). Tries in a row get further apart, up to 32 s.
+    static func rebuildsSystem(started: Bool, hasWorked: Bool, silentFor: TimeInterval, outputRunning: Bool, tries: Int) -> Bool {
+        silentFor >= stallAfter * Double(1 << min(tries, 3)) && (!started || (hasWorked && outputRunning))
     }
 
     private func startMic() throws {

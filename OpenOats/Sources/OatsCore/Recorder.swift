@@ -70,6 +70,9 @@ public final class Recorder: @unchecked Sendable {
     private let trackLevels = OSAllocatedUnfairLock(initialState: [Track: Float]())
     /// When the System track last held sound; the start of the recording until it does.
     private let systemSound = OSAllocatedUnfairLock(initialState: Date())
+    /// When each track last held anything but zeros; the start of the recording until it does.
+    private let nonzeroAt = OSAllocatedUnfairLock(initialState: [Track: Date]())
+    private let began = Date()
     /// Samples of the System track up to the end of its last sound.
     private var systemSoundEnd = 0
     /// A sample at or above this (-60 dBFS) is sound, not a codec's noise floor.
@@ -150,6 +153,12 @@ public final class Recorder: @unchecked Sendable {
     /// When the Mac last played something, for telling a Call that only let go of the mic from one that is over.
     public var systemSoundAt: Date { systemSound.withLock { $0 } }
 
+    /// How long each track has held only exact zeros, or nothing at all, in seconds.
+    public var silence: [Track: TimeInterval] {
+        let last = nonzeroAt.withLock { $0 }
+        return Dictionary(uniqueKeysWithValues: [Track.mic, .system].map { ($0, Date().timeIntervalSince(last[$0] ?? began)) })
+    }
+
     /// Stops capture, writes what's left, and moves the Meeting to `processing` (queue it next).
     /// `droppingLast` cuts that many seconds off the end of both tracks: the wait that confirms a Call is over. It cuts
     /// less when the System track still has sound there, which may be the Call.
@@ -211,6 +220,7 @@ public final class Recorder: @unchecked Sendable {
             systemSoundEnd = writer.position
             systemSound.withLock { $0 = Date() }
         }
+        if chunk.samples.contains(where: { $0 != 0 }) { nonzeroAt.withLock { $0[chunk.track] = Date() } }
         let squares = chunk.samples.reduce(Float(0)) { $0 + Float($1) * Float($1) }
         let level = min(1, (squares / Float(max(1, chunk.samples.count))).squareRoot() / 32768 * 25)
         trackLevels.withLock { $0[chunk.track] = level }

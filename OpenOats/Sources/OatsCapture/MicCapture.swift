@@ -2,6 +2,7 @@
 import CoreAudio
 import OatsCore
 import OatsObjC
+import os
 
 /// The Mic track: an AVAudioEngine input tap on one device. Used on the LiveCapture queue only.
 final class MicCapture: @unchecked Sendable {
@@ -21,7 +22,11 @@ final class MicCapture: @unchecked Sendable {
     private var observer: NSObjectProtocol?
     private(set) var device = AudioDeviceID(kAudioObjectUnknown)
     /// The running engine records through Apple's voice processing, as the call app does.
-    private var processed = false
+    private(set) var processed = false
+    /// Where voice processing wouldn't start or gave nothing, and when: recorded plainly there.
+    private var failedCallMode: (device: AudioDeviceID, at: TimeInterval)?
+    /// The mic is too quiet for a plain tap now; read on the audio thread.
+    private let tooQuiet = OSAllocatedUnfairLock(initialState: false)
     let activity = Activity()
 
     init(queue: DispatchQueue) { self.queue = queue }
@@ -43,7 +48,35 @@ final class MicCapture: @unchecked Sendable {
     }
 
     /// A call app started processing the mic after the tap was made, so it now hears next to nothing.
-    var missesVoiceProcessing: Bool { engine != nil && !processed && AudioDevices.callProcessesMic(device) }
+    var missesVoiceProcessing: Bool { engine != nil && !processed && wantsVoiceProcessing(device) }
+
+    /// Only when a call app already does it: turning it on alone would make the mic quiet for a browser call. It
+    /// records from the default input, so only when that is the device asked for; one answer for building and for
+    /// checking, or a virtual default mic would have the mic rebuilt without end.
+    private func wantsVoiceProcessing(_ device: AudioDeviceID) -> Bool {
+        Self.wantsVoiceProcessing(isDefault: device == AudioDevices.defaultInput, callProcesses: AudioDevices.callProcessesMic(device),
+                                  failed: failedCallMode?.device == device)
+    }
+
+    static func wantsVoiceProcessing(isDefault: Bool, callProcesses: Bool, failed: Bool) -> Bool {
+        isDefault && callProcesses && !failed
+    }
+
+    /// The running engine records through voice processing but gives nothing: the next one is plain.
+    func giveUpVoiceProcessing() {
+        if processed { failedCallMode = (device, ProcessInfo.processInfo.systemUptime) }
+    }
+
+    /// Other devices, another chance; not at once, as a failed start can itself look like a device change.
+    func devicesChanged() {
+        if let failed = failedCallMode, ProcessInfo.processInfo.systemUptime - failed.at > 30 { failedCallMode = nil }
+    }
+
+    /// Lifts a plain recording for as long as a call app keeps the mic quiet.
+    func updateGain() {
+        let quiet = engine != nil && !processed && AudioDevices.callProcessesMic(device)
+        tooQuiet.withLock { $0 = quiet }
+    }
 
     private static func device(of unit: AudioUnit) -> AudioDeviceID? {
         var id = AudioDeviceID(kAudioObjectUnknown)
@@ -52,29 +85,33 @@ final class MicCapture: @unchecked Sendable {
         return status == noErr && id != kAudioObjectUnknown ? id : nil
     }
 
-    /// Builds a fresh engine on `device`, replacing any running one. On failure the engine is retired again.
+    /// Builds a fresh engine on `device`, replacing any running one: through voice processing if the call app uses it,
+    /// and plainly if that can't start (mic and speaker on different devices). On failure the engine is retired again.
     func start(device: AudioDeviceID, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
         stop()
         self.device = device
         activity.touch(delivered: false)
+        if wantsVoiceProcessing(device) {
+            do { return try run(deliver) { try buildProcessed($0, device: device, $1) } } catch {
+                failedCallMode = (device, ProcessInfo.processInfo.systemUptime)
+            }
+        }
+        try run(deliver) { try build($0, device: device, $1) }
+    }
+
+    private func run(_ deliver: @escaping @Sendable (CapturedAudio) -> Void,
+                     _ build: (AVAudioEngine, @escaping @Sendable (CapturedAudio) -> Void) throws -> Void) throws {
         let engine = AVAudioEngine()
         self.engine = engine
-        do {
-            try build(engine, device: device, deliver)
-        } catch {
+        do { try build(engine, deliver) } catch {
             stop()
             throw error
         }
+        updateGain()
     }
 
     private func build(_ engine: AVAudioEngine, device: AudioDeviceID, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
         let input = engine.inputNode
-        // Only when a call app already does it: turning it on alone would make the mic quiet for a browser call.
-        // Voice processing records from the default input, so only when that is the device asked for.
-        if device == AudioDevices.defaultInput, AudioDevices.callProcessesMic(device) {
-            try buildProcessed(engine, device: device, deliver)
-            return
-        }
         // Order matters: prepare, set the device, then read the format.
         try Self.guarded { engine.prepare() }
         guard let unit = input.audioUnit else { throw CaptureError.micFailed("no input unit") }
@@ -117,7 +154,7 @@ final class MicCapture: @unchecked Sendable {
     }
 
     private func tap(_ input: AVAudioInputNode, format: AVAudioFormat?, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
-        let resampler = Resampler(.mic, deliver)
+        let resampler = Resampler(.mic, tooQuiet: { [tooQuiet] in tooQuiet.withLock { $0 } }, deliver)
         let activity = activity
         let processed = processed
         try Self.guarded {

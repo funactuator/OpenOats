@@ -33,6 +33,7 @@ final class AppModel: ObservableObject {
     /// The Call a recording was started for; the recording stops when that Call ends.
     private var recordingCall: CallApp?
     private var rule = RecordingRule()
+    private var silenceAlarm = SilenceAlarm()
     private var hangWatchdog: HangWatchdog?
     /// Reads who the Call being recorded is with.
     private var namer: CallNamer?
@@ -157,6 +158,7 @@ final class AppModel: ObservableObject {
     /// About every second: what changed, then the rule.
     private func look(_ events: [CallEvent]) {
         events.forEach(handle)
+        if let recorder, recordingCall != nil { warnAboutSilence(recorder) }
         // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
         guard recorder == nil, settings.consentAcknowledged, uptime >= quietUntil,
               let call = rule.callToRecord(calls, at: uptime) else { return }
@@ -164,6 +166,16 @@ final class AppModel: ObservableObject {
             if rule.failed(at: uptime) { startFailed(error, retrying: true) }
         } else {
             Notifier.post("Recording started", "\(call.name) call.")
+        }
+    }
+
+    private func warnAboutSilence(_ recorder: Recorder) {
+        for track in silenceAlarm.check(recorder.silence) {
+            if track == .mic {
+                Notifier.post("Your mic is silent", "Nothing is coming from it. If you aren't muted, check the mic and its permission.")
+            } else {
+                Notifier.post("No sound from the call", "Nothing is coming from the other side. If you can hear them, check System Audio Recording in Privacy & Security.")
+            }
         }
     }
 
@@ -214,6 +226,7 @@ final class AppModel: ObservableObject {
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
         } catch { return error }
         startedAt = Date()
+        silenceAlarm = SilenceAlarm()
         CallPrompt.withdraw(calls)
         _ = namer?.finish()
         namer = nil

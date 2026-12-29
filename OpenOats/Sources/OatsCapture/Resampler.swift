@@ -8,9 +8,13 @@ final class Resampler: @unchecked Sendable {
     private let track: Track
     private let deliver: @Sendable (CapturedAudio) -> Void
     private var converter: AVAudioConverter?
+    private var gain = QuietMicGain()
+    private let tooQuiet: @Sendable () -> Bool
 
-    init(_ track: Track, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) {
+    /// `tooQuiet`: whether the source is a mic to lift, see `QuietMicGain`.
+    init(_ track: Track, tooQuiet: @escaping @Sendable () -> Bool = { false }, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) {
         self.track = track
+        self.tooQuiet = tooQuiet
         self.deliver = deliver
     }
 
@@ -34,16 +38,20 @@ final class Resampler: @unchecked Sendable {
             return fed ? nil : buffer
         }
         guard out.frameLength > 0, let data = out.floatChannelData else { return }
-        deliver(CapturedAudio(track: track, floats: Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength))), hostTime: start))
+        var samples = Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+        gain.apply(to: &samples, rate: TrackAudio.sampleRate, on: tooQuiet())
+        deliver(CapturedAudio(track: track, floats: samples, hostTime: start))
     }
 }
 
 /// When a track last delivered audio (or was rebuilt), in `systemUptime` seconds, and whether it ever delivered.
 final class Activity: Sendable {
-    private let state = OSAllocatedUnfairLock(initialState: (last: ProcessInfo.processInfo.systemUptime, delivered: false))
+    private let state = OSAllocatedUnfairLock(initialState: (last: ProcessInfo.processInfo.systemUptime, delivered: false, flowing: false))
     func touch(delivered: Bool = true) {
-        state.withLock { $0 = (ProcessInfo.processInfo.systemUptime, $0.delivered || delivered) }
+        state.withLock { $0 = (ProcessInfo.processInfo.systemUptime, $0.delivered || delivered, delivered) }
     }
     var age: TimeInterval { ProcessInfo.processInfo.systemUptime - state.withLock { $0.last } }
     var delivered: Bool { state.withLock { $0.delivered } }
+    /// Audio has come since the last rebuild.
+    var flowing: Bool { state.withLock { $0.flowing } }
 }
