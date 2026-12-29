@@ -8,6 +8,7 @@ import OatsCore
 /// recording holds the mic starts no device, and one missed notification would be a missed Call. Reads only who is using audio and whether a camera runs, never audio or video, so it needs no permission.
 public final class CallWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.openoats.calls", qos: .utility)
+    private let soundAt: @Sendable () -> Date?
     private let onSample: @Sendable ([CallEvent]) -> Void
     private var detector = CallWatcher.quickDetector()
     private var devices: [AudioDeviceID] = []
@@ -24,8 +25,12 @@ public final class CallWatcher: @unchecked Sendable {
         return detector
     }
 
+    /// `soundAt`: when the running recording last heard the Mac play something, nil when nothing records.
     /// `onSample` gets every sample's events, also when there are none.
-    public init(onSample: @escaping @Sendable ([CallEvent]) -> Void) { self.onSample = onSample }
+    public init(soundAt: @escaping @Sendable () -> Date? = { nil }, onSample: @escaping @Sendable ([CallEvent]) -> Void) {
+        self.soundAt = soundAt
+        self.onSample = onSample
+    }
 
     public func start() {
         queue.async { [self] in
@@ -68,7 +73,7 @@ public final class CallWatcher: @unchecked Sendable {
         guard running, current == round else { return }
         let clients = Self.audioClients()
         let cameraOn = clients.contains(where: \.input) && Self.cameraOn() // only ever backs up an app on the mic
-        onSample(detector.update(clients, cameraOn: cameraOn, at: Date()))
+        onSample(detector.update(clients, cameraOn: cameraOn, soundAt: soundAt(), at: Date()))
         queue.asyncAfter(deadline: .now() + Self.interval) { [weak self] in self?.sample(current) }
     }
 

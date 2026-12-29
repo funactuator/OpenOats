@@ -68,7 +68,8 @@ public struct AudioClient: Sendable, Equatable {
 
 public enum CallEvent: Sendable, Equatable {
     case started(CallApp)
-    case ended(CallApp)
+    /// `micFree`: seconds since the app last held the mic.
+    case ended(CallApp, micFree: TimeInterval)
 }
 
 /// Turns snapshots of the audio clients into Call started/ended events.
@@ -78,11 +79,19 @@ public enum CallEvent: Sendable, Equatable {
 /// is not a Call. The camera only backs up an app that already holds the mic (macOS can't say who has the camera),
 /// so a camera alone never prompts. It ends when that app has left the mic alone for `endAfter` seconds, so a device switch or a breakout
 /// room doesn't split one Call into two.
+///
+/// Some apps let go of the mic on mute or hold while the other side talks on. So while the Call is being recorded it
+/// also goes on for as long as its app plays and there is sound, up to `maxWithoutMic`: a video in the same browser
+/// would otherwise keep it on for ever.
 public struct CallDetector: Sendable {
     public var confirmAfter: TimeInterval = 5
     public var endAfter: TimeInterval = 20
+    /// Without the mic, a recorded Call ends after this long without sound: a pause in the talk is no hang-up.
+    public var quietAfter: TimeInterval = 120
+    public var maxWithoutMic: TimeInterval = 600
     private var candidates: [CallApp: Date] = [:]
     private var calls: [CallApp: Date] = [:] // → last time the app held the mic
+    private var played: [CallApp: Date] = [:] // → last time an app on a Call had its output running
 
     public init() {}
 
@@ -90,7 +99,8 @@ public struct CallDetector: Sendable {
     public var isTracking: Bool { !candidates.isEmpty || !calls.isEmpty }
     public var current: [CallApp] { calls.keys.sorted { $0.id < $1.id } }
 
-    public mutating func update(_ clients: [AudioClient], cameraOn: Bool = false, at now: Date) -> [CallEvent] {
+    /// `soundAt`: when the running recording last heard the Mac play something, nil when nothing records.
+    public mutating func update(_ clients: [AudioClient], cameraOn: Bool = false, soundAt: Date? = nil, at now: Date) -> [CallEvent] {
         var input = Set<CallApp>(), output = Set<CallApp>()
         for client in clients {
             guard let app = CallApp.of(client.bundleID) else { continue }
@@ -99,10 +109,18 @@ public struct CallDetector: Sendable {
         }
         var events: [CallEvent] = []
         for (app, lastInput) in calls {
-            if input.contains(app) { calls[app] = now } else if now.timeIntervalSince(lastInput) >= endAfter {
-                calls[app] = nil
-                events.append(.ended(app))
+            if output.contains(app) { played[app] = now }
+            if input.contains(app) {
+                calls[app] = now
+                continue
             }
+            let micFree = now.timeIntervalSince(lastInput)
+            let playing = played[app].map { now.timeIntervalSince($0) < endAfter } ?? false
+            let heard = soundAt.map { now.timeIntervalSince($0) < quietAfter } ?? false
+            guard micFree >= (playing && heard ? maxWithoutMic : endAfter) else { continue }
+            calls[app] = nil
+            played[app] = nil
+            events.append(.ended(app, micFree: micFree))
         }
         let onACall = cameraOn ? input : input.intersection(output)
         for app in Array(candidates.keys) where !onACall.contains(app) { candidates[app] = nil }
@@ -119,7 +137,7 @@ public struct CallDetector: Sendable {
         // Endings first, then starts, each by app, so a tick's events read the same every time.
         return events.sorted { a, b in
             switch (a, b) {
-            case let (.ended(x), .ended(y)), let (.started(x), .started(y)): x.id < y.id
+            case let (.ended(x, _), .ended(y, _)), let (.started(x), .started(y)): x.id < y.id
             case (.ended, .started): true
             case (.started, .ended): false
             }

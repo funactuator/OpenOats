@@ -8,9 +8,11 @@ import Testing
     let t0 = Date(timeIntervalSince1970: 0)
 
     /// Feeds the same clients every 2 s from `from` to `to` seconds; returns the events with their times.
-    mutating func run(_ clients: [AudioClient], camera: Bool = false, from: Int, to: Int) -> [(Int, CallEvent)] {
+    /// `sound`: the second the recording last heard something, given the current one; nil when nothing records.
+    mutating func run(_ clients: [AudioClient], camera: Bool = false, sound: (Int) -> Int? = { _ in nil },
+                      from: Int, to: Int) -> [(Int, CallEvent)] {
         stride(from: from, through: to, by: 2).flatMap { s in
-            detector.update(clients, cameraOn: camera, at: t0 + Double(s)).map { (s, $0) }
+            detector.update(clients, cameraOn: camera, soundAt: sound(s).map { t0 + Double($0) }, at: t0 + Double(s)).map { (s, $0) }
         }
     }
 
@@ -78,6 +80,38 @@ import Testing
         // Once a Call is on, holding the mic is enough to keep it.
         _ = run([Self.client("us.zoom.xos")], from: 0, to: 10)
         #expect(run([Self.client("us.zoom.xos", output: false)], from: 12, to: 120).isEmpty)
+    }
+
+    @Test mutating func muteThatFreesTheMicDoesNotEndACallThatStillPlays() {
+        // Review finding 4: mic free from 30 to 80 s while the other side talks.
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
+        #expect(run([Self.client("us.zoom.xos", input: false)], sound: { $0 }, from: 32, to: 80).isEmpty)
+        #expect(run([Self.client("us.zoom.xos")], from: 82, to: 90).isEmpty)
+        #expect(run([], from: 92, to: 120).map(\.1) == [.ended(zoom, micFree: 20)])
+    }
+
+    @Test mutating func aVideoAfterACallDoesNotKeepItOnForEver() {
+        _ = run([Self.client("com.google.Chrome.helper")], from: 0, to: 30)
+        let events = run([Self.client("com.google.Chrome.helper", input: false)], sound: { $0 }, from: 32, to: 1200)
+        #expect(events.map(\.0) == [630])
+    }
+
+    @Test mutating func anAppThatKeepsAnEmptyStreamOpenEndsAfterTwoQuietMinutes() {
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
+        let events = run([Self.client("us.zoom.xos", input: false)], sound: { _ in 34 }, from: 32, to: 600)
+        #expect(events.map(\.0) == [154])
+    }
+
+    @Test mutating func aCallThatIsNotRecordedEndsAsBefore() {
+        // Stopped by hand, or the app is ignored: nothing to protect.
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
+        #expect(run([Self.client("us.zoom.xos", input: false)], from: 32, to: 100).map(\.0) == [50])
+    }
+
+    @Test mutating func anotherAppsSoundDoesNotKeepACallOn() {
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
+        let music = Self.client("com.spotify.client", input: false)
+        #expect(run([music], sound: { $0 }, from: 32, to: 100).map(\.0) == [50])
     }
 
     @Test mutating func twoAppsAreTwoCalls() {

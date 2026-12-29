@@ -2,6 +2,7 @@ import AppKit
 import OatsCapture
 import OatsCore
 import UniformTypeIdentifiers
+import os
 
 /// Recording runs in-process; Processing runs through the shared `ProcessingQueue`, each Meeting in an
 /// `oats process <id>` child at background priority, so CoreML memory never stays in the app.
@@ -15,7 +16,9 @@ final class AppModel: ObservableObject {
     let store = ProcessInfo.processInfo.environment["OATS_MEETINGS_DIR"].map { MeetingStore(root: URL(fileURLWithPath: $0)) }
         ?? MeetingStore()
     let settings = SettingsStore()
-    @Published private(set) var recorder: Recorder?
+    @Published private(set) var recorder: Recorder? {
+        didSet { running.withLock { [recorder] in $0 = recorder } }
+    }
     @Published private(set) var startedAt: Date?
     @Published private(set) var queue: [QueuedMeeting] = []
     @Published private(set) var processingID: String?
@@ -33,7 +36,9 @@ final class AppModel: ObservableObject {
     private var hangWatchdog: HangWatchdog?
     /// Reads who the Call being recorded is with.
     private var namer: CallNamer?
-    private lazy var callWatcher: CallWatcher = CallWatcher { events in Task { @MainActor in AppModel.shared.look(events) } }
+    /// The running recorder, for threads that must not wait for the main one.
+    private let running = OSAllocatedUnfairLock<Recorder?>(initialState: nil)
+    private lazy var callWatcher: CallWatcher = CallWatcher(soundAt: { [running] in running.withLock { $0 }?.systemSoundAt }) { events in Task { @MainActor in AppModel.shared.look(events) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }
     private var child: Process?
     private var quitting = false
@@ -171,14 +176,14 @@ final class AppModel: ObservableObject {
             if recorder == nil, !settings.consentAcknowledged { CallPrompt.post(call) }
             // A recording started by hand belongs to the first Call that starts in it, and ends with it.
             if recorder != nil, recordingCall == nil { tie(to: call) }
-        case let .ended(call):
+        case let .ended(call, micFree):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])
             rule.ended(call, remaining: calls)
             guard call == recordingCall, recorder != nil else { return }
             // The end is only known after a wait, which was recorded too: cut it, keeping about 2 s.
-            // Not while another Call is on, whose audio that would be.
-            finishRecording(droppingLast: calls.isEmpty ? CallDetector().endAfter - 2 : 0)
+            // Not while another Call is on, whose audio that would be. The Recorder keeps what may be the Call's sound.
+            finishRecording(droppingLast: calls.isEmpty ? max(0, micFree - 2) : 0)
             Notifier.post("Recording stopped", "The \(call.name) call ended.")
         }
     }

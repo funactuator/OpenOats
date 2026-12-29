@@ -101,6 +101,27 @@ final class EventLog: @unchecked Sendable {
         #expect(endedAt < Date().addingTimeInterval(-17))
     }
 
+    @Test func neverCutsSoundTheMacPlayed() throws {
+        // The app let go of the mic at 12 s, but the other side talked until 20 s and noise (below sound) went on.
+        let recorder = try start()
+        source.send(.mic, 100, seconds: 30, at: 0)
+        source.send(.system, 200, seconds: 20, at: 0)
+        source.send(.system, 5, seconds: 10, at: 20)
+        source.now += 30
+        let folder = try recorder.stop(droppingLast: 18)
+        #expect(try samples(folder.systemTrackURL).count == 22 * 48_000)
+        #expect(try samples(folder.micTrackURL).count == 22 * 48_000)
+    }
+
+    @Test func cutsNothingWhenThereIsSoundToTheEnd() throws {
+        let recorder = try start()
+        source.send(.mic, 100, seconds: 30, at: 0)
+        source.send(.system, 200, seconds: 30, at: 0)
+        source.now += 30
+        let folder = try recorder.stop(droppingLast: 18)
+        #expect(try samples(folder.micTrackURL).count == 30 * 48_000)
+    }
+
     @Test func cutsNothingFromARecordingShorterThanTheWait() throws {
         let recorder = try start()
         source.send(.mic, 100, seconds: 1, at: 0)

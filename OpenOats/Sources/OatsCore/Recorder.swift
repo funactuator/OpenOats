@@ -68,6 +68,12 @@ public final class Recorder: @unchecked Sendable {
     private var lock: MeetingLock?
     /// Written on the recorder queue, read by the level meters without waiting on it.
     private let trackLevels = OSAllocatedUnfairLock(initialState: [Track: Float]())
+    /// When the System track last held sound; the start of the recording until it does.
+    private let systemSound = OSAllocatedUnfairLock(initialState: Date())
+    /// Samples of the System track up to the end of its last sound.
+    private var systemSoundEnd = 0
+    /// A sample at or above this (-60 dBFS) is sound, not a codec's noise floor.
+    static let soundPeak: UInt16 = 32
     private var warned = false
     private var finished = false
 
@@ -138,8 +144,12 @@ public final class Recorder: @unchecked Sendable {
     /// Current RMS level per track, 0…1, for the level meters.
     public var levels: [Track: Float] { trackLevels.withLock { $0 } }
 
+    /// When the Mac last played something, for telling a Call that only let go of the mic from one that is over.
+    public var systemSoundAt: Date { systemSound.withLock { $0 } }
+
     /// Stops capture, writes what's left, and moves the Meeting to `processing` (queue it next).
-    /// `droppingLast` cuts that many seconds off the end of both tracks: the wait that confirms a Call is over.
+    /// `droppingLast` cuts that many seconds off the end of both tracks: the wait that confirms a Call is over. It cuts
+    /// less when the System track still has sound there, which may be the Call.
     @discardableResult
     public func stop(droppingLast tail: TimeInterval = 0) throws -> MeetingFolder {
         source.stop()
@@ -167,16 +177,20 @@ public final class Recorder: @unchecked Sendable {
         }
     }
 
-    /// Returns the seconds cut; nothing is cut from a recording that isn't longer than `tail`.
+    /// Returns the seconds cut; nothing is cut from a recording that isn't longer than `tail`, nor up to 2 s after the
+    /// last sound on the System track.
     private func drop(_ tail: TimeInterval) throws -> TimeInterval {
-        let keep = Int(((clock() - startTime - tail) * TrackAudio.sampleRate).rounded())
+        let end = Int(((clock() - startTime) * TrackAudio.sampleRate).rounded())
+        var keep = end - Int((tail * TrackAudio.sampleRate).rounded())
         guard keep > 0 else { return 0 }
+        if systemSoundEnd > 0 { keep = max(keep, systemSoundEnd + 2 * Int(TrackAudio.sampleRate)) }
+        guard keep < end else { return 0 }
         for (track, var writer) in writers where writer.written > keep {
             try writer.handle.truncate(atOffset: UInt64(2 * keep))
             writer.written = keep
             writers[track] = writer
         }
-        return tail
+        return Double(end - keep) / TrackAudio.sampleRate
     }
 
     private func append(_ chunk: CapturedAudio) {
@@ -190,6 +204,10 @@ public final class Recorder: @unchecked Sendable {
         }
         writer.pending += samples
         writers[chunk.track] = writer
+        if chunk.track == .system, chunk.samples.contains(where: { $0.magnitude >= Self.soundPeak }) {
+            systemSoundEnd = writer.position
+            systemSound.withLock { $0 = Date() }
+        }
         let squares = chunk.samples.reduce(Float(0)) { $0 + Float($1) * Float($1) }
         let level = min(1, (squares / Float(max(1, chunk.samples.count))).squareRoot() / 32768 * 25)
         trackLevels.withLock { $0[chunk.track] = level }

@@ -11,7 +11,7 @@ func callsCommand() -> Never {
         for event in events {
             switch event {
             case let .started(app): print("\(stamp()) Call started: \(app.name) — the app would record it")
-            case let .ended(app): print("\(stamp()) Call ended: \(app.name)")
+            case let .ended(app, _): print("\(stamp()) Call ended: \(app.name)")
             }
         }
     }
