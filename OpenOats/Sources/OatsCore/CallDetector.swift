@@ -42,6 +42,10 @@ public struct CallApp: Sendable, Hashable, Identifiable {
         CallApp("Safari", "com.apple.Safari", "com.apple.WebKit"),
     ]
 
+    /// Browsers that show macOS when a page holds a live (WebRTC) connection. In these, the mic alone isn't a Call:
+    /// a dictation page uses it too, without a connection. Only apps checked on a real Mac belong here.
+    public static let showsConnections: Set<String> = ["com.google.Chrome"]
+
     /// The Call app a process belongs to: its bundle ID, or a dotted child of it, ignoring case.
     public static func of(_ bundleID: String) -> CallApp? {
         let id = bundleID.lowercased()
@@ -108,8 +112,10 @@ public struct CallDetector: Sendable {
 
     /// `soundAt`: when the running recording last heard the Mac play something, nil when nothing records.
     /// `declined`: the Calls whose recording the user stopped.
+    /// `connected`: the Call apps with a live connection, nil when macOS can't say (then nothing is held back).
     public mutating func update(_ clients: [AudioClient], cameraOn: Bool = false, soundAt: Date? = nil,
-                                declined: Set<CallApp> = [], at now: Date) -> [CallEvent] {
+                                declined: Set<CallApp> = [], connected: Set<CallApp>? = nil,
+                                at now: Date) -> [CallEvent] {
         var input = Set<CallApp>(), output = Set<CallApp>()
         for client in clients {
             guard let app = CallApp.of(client.bundleID) else { continue }
@@ -141,6 +147,8 @@ public struct CallDetector: Sendable {
         let onACall = cameraOn ? input : input.intersection(output)
         for app in Array(candidates.keys) where !onACall.contains(app) { candidates[app] = nil }
         for app in onACall where calls[app] == nil {
+            // Held back, not dropped: it starts as soon as the connection shows up.
+            if let connected, CallApp.showsConnections.contains(app.id), !connected.contains(app) { continue }
             let since = candidates[app] ?? now
             if now.timeIntervalSince(since) >= confirmAfter {
                 candidates[app] = nil

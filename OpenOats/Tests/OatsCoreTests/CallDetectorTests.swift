@@ -148,6 +148,20 @@ import Testing
         #expect(run([Self.client("us.zoom.xos")], from: 1802, to: 1810).map(\.1) == [.started(zoom)])
     }
 
+    @Test mutating func aChromePageWithNoConnectionIsDictationNotACall() {
+        let chrome = CallApp.named("com.google.Chrome")!
+        let clients = [Self.client("com.google.Chrome.helper")]
+        for s in 0...30 { #expect(detector.update(clients, connected: [], at: t0 + Double(s)).isEmpty) }
+        // Joining a meeting: the connection shows up and the Call starts.
+        let events = (31...40).flatMap { detector.update(clients, connected: [chrome], at: t0 + Double($0)) }
+        #expect(events == [.started(chrome)])
+    }
+
+    @Test mutating func otherAppsNeedNoConnection() {
+        let events = (0...10).flatMap { detector.update([Self.client("us.zoom.xos")], connected: [], at: t0 + Double($0)) }
+        #expect(events == [.started(zoom)])
+    }
+
     @Test mutating func twoAppsAreTwoCalls() {
         let events = run([Self.client("us.zoom.xos"), Self.client("com.apple.avconferenced")], from: 0, to: 6)
         #expect(events.map(\.1) == [.started(CallApp.named("com.apple.FaceTime")!), .started(zoom)])

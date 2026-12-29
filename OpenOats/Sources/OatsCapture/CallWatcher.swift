@@ -1,6 +1,8 @@
+import AppKit
 import CoreAudio
 import CoreMediaIO
 import Foundation
+import IOKit.pwr_mgt
 import OatsCore
 
 /// Reports Calls from Core Audio's per-process state: samples the audio clients (and whether a camera is on) every
@@ -77,7 +79,8 @@ public final class CallWatcher: @unchecked Sendable {
         guard running, current == round else { return }
         let clients = Self.audioClients()
         let cameraOn = clients.contains(where: \.input) && Self.cameraOn() // only ever backs up an app on the mic
-        let events = detector.update(clients, cameraOn: cameraOn, soundAt: soundAt(), declined: declined(), at: Date())
+        let events = detector.update(clients, cameraOn: cameraOn, soundAt: soundAt(), declined: declined(),
+                                     connected: Self.connectedApps(), at: Date())
         onSample(events, detector.active)
         queue.asyncAfter(deadline: .now() + Self.interval) { [weak self] in self?.sample(current) }
     }
@@ -99,6 +102,21 @@ public final class CallWatcher: @unchecked Sendable {
                 .takeRetainedValue() as String?
             return AudioClient(bundleID: bundleID ?? "", input: input, output: output)
         }
+    }
+
+    /// The Call apps whose browser keeps the Mac awake for a live WebRTC connection ("WebRTC has active
+    /// PeerConnections", as `pmset -g assertions` lists it). nil when macOS doesn't answer.
+    public static func connectedApps() -> Set<CallApp>? {
+        var unmanaged: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&unmanaged) == kIOReturnSuccess,
+              let byProcess = unmanaged?.takeRetainedValue() as NSDictionary? as? [NSNumber: [[String: Any]]]
+        else { return nil }
+        return Set(byProcess.compactMap { pid, assertions in
+            guard assertions.contains(where: { ($0["AssertName"] as? String)?.contains("WebRTC") == true }),
+                  let id = NSRunningApplication(processIdentifier: pid.int32Value)?.bundleIdentifier
+            else { return nil }
+            return CallApp.of(id)
+        })
     }
 
     /// Whether any camera is in use by any process (CoreMediaIO; which process isn't exposed).
