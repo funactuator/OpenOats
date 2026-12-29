@@ -19,7 +19,8 @@ struct MeetingFileView: View {
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        // Not lazy: the lazy stack got stuck laying itself out again and again, which froze the whole app.
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 view(block, first: i == 0)
             }

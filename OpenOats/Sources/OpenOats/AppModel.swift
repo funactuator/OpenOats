@@ -29,6 +29,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var calls: [CallApp] = []
     /// The Call a recording was started for; the recording stops when that Call ends.
     private var recordingCall: CallApp?
+    private var hangWatchdog: HangWatchdog?
     private lazy var callWatcher: CallWatcher = CallWatcher { event in Task { @MainActor in AppModel.shared.handle(event) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }
     private var child: Process?
@@ -58,7 +59,26 @@ final class AppModel: ObservableObject {
         syncDrive()
         watchCalls()
         watchSleep()
+        watchForHangs()
         Usage.send("app_launched")
+    }
+
+    /// A frozen app misses Calls, so it starts itself again. A recording in progress is picked up as an
+    /// interrupted Meeting on launch, and a Call that is still on starts a new one.
+    private func watchForHangs() {
+        let app = Bundle.main.bundlePath
+        guard app.hasSuffix(".app") else { return }
+        hangWatchdog = HangWatchdog {
+            let relaunch = Process()
+            relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+            relaunch.arguments = ["-c", "sleep 2; /usr/bin/open -g \"$0\"", app]
+            try? relaunch.run()
+            _exit(1)
+        }
+        hangWatchdog?.start()
+        if ProcessInfo.processInfo.environment["OATS_HANG_TEST"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Thread.sleep(forTimeInterval: 600) }
+        }
     }
 
     /// Closing the lid (or any sleep) ends the recording, and the Meeting is processed like any other: the `oats`
