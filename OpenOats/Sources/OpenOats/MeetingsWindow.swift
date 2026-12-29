@@ -14,7 +14,6 @@ struct MeetingsWindow: View {
     @FocusState private var listFocused: Bool
     // One hovered row for the whole list: a row's own hover flag stays on when the list moves under a still cursor.
     @State private var hovered: String?
-    @State private var openFolders: Set<String> = []
     @State private var book = FolderBook()
     /// Set while the folders file is there but can't be read.
     @State private var folderProblem: String?
@@ -23,10 +22,10 @@ struct MeetingsWindow: View {
     @State private var removing: FolderBook.Folder?
     /// The auto-add question after a move; nothing but Yes turns it on.
     @State private var asking: (entry: MeetingEntry, folder: FolderBook.Folder)?
-    /// The folder row or day heading a dragged Meeting is over.
+    /// The row of the folder column a dragged Meeting is over.
     @State private var dropTarget: String?
     @State private var query = ""
-    @State private var foldersHidden = false
+    @State private var place = FolderBook.Place.all
     @FocusState private var searchFocused: Bool
 
     private enum FolderPrompt {
@@ -38,10 +37,19 @@ struct MeetingsWindow: View {
     private var selected: MeetingEntry? { entries.first { $0.id == model.selection } }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar.frame(width: 296)
-            Theme.line.frame(width: 1)
-            detail.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
+        // A narrow window has no room for three columns: the list's title then picks the folder.
+        GeometryReader { window in
+            let wide = window.size.width >= 860
+            HStack(spacing: 0) {
+                if wide {
+                    folderColumn.frame(width: 168).background(Theme.sidebar)
+                    Theme.line.frame(width: 1)
+                }
+                listColumn(wide: wide).frame(width: 272)
+                Theme.line.frame(width: 1)
+                detail.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
+            }
+            .ignoresSafeArea()
         }
         .background(Theme.sidebar)
         .ignoresSafeArea()
@@ -68,19 +76,106 @@ struct MeetingsWindow: View {
         .alert(problem ?? "", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {}
     }
 
-    // MARK: Sidebar
+    // MARK: Folder column
 
-    private var sidebar: some View {
+    private var folderColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(spacing: 2) {
+                    folderItem(.all, "All calls", "line.3.horizontal")
+                    folderItem(.noFolder, "No folder", "tray")
+                    Color.clear.frame(height: Theme.s3)
+                    ForEach(sortedFolders) { folder in
+                        folderItem(.folder(folder.id), folder.name, "folder")
+                            .contextMenu { folderMenu(folder) }
+                    }
+                }
+                .padding(.horizontal, Theme.s2)
+            }
+            Button { ask(.new(moving: nil)) } label: {
+                Label("New folder", systemImage: "plus").font(Theme.ui).foregroundStyle(Theme.ink2)
+                    .padding(.horizontal, Theme.s2).frame(height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(folderProblem != nil)
+            .padding(Theme.s2)
+        }
+        .padding(.top, 44)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.folders")
+    }
+
+    private var sortedFolders: [FolderBook.Folder] { book.sections([]).folders.map(\.folder) }
+
+    private func folderItem(_ item: FolderBook.Place, _ name: String, _ symbol: String) -> some View {
+        let on = !searching && place == item
+        let key = String(describing: item)
+        let button = Button { show(item) } label: {
+            FolderItem(name: name, symbol: symbol, count: book.meetings(in: item, of: entries).count, on: on)
+        }
+        .buttonStyle(.plain)
+        .overlay { DropRing(on: dropTarget == key) }
+        .accessibilityAddTraits(on ? .isSelected : [])
+        // "All calls" takes no drop: it says nothing about a folder.
+        return Group {
+            switch item {
+            case .all: button
+            case .noFolder: button.onDrop(of: [MeetingDrag.type], isTargeted: targeted(key)) { drop($0, into: nil) }
+            case let .folder(id): button.onDrop(of: [MeetingDrag.type], isTargeted: targeted(key)) { drop($0, into: id) }
+            }
+        }
+    }
+
+    @ViewBuilder private func folderMenu(_ folder: FolderBook.Folder) -> some View {
+        Button("Rename Folder…") { ask(.rename(folder)) }
+        ForEach(autoChoices(folder.id, book.meetings(in: .folder(folder.id), of: entries)), id: \.self) { name in
+            Toggle("Auto-add “\(name)” calls", isOn: Binding { book.autoAdds(name, to: folder.id) } set: { on in
+                changeFolders { $0.setAutoAdd(on, name: name, folder: folder.id, among: entries) }
+            })
+        }
+        Divider()
+        Button("Remove Folder…") { removing = folder }
+    }
+
+    private func show(_ item: FolderBook.Place) {
+        query = ""
+        place = item
+        listFocused = true
+    }
+
+    // MARK: Call list
+
+    private var shown: [MeetingEntry] { book.meetings(in: place, query: query, of: entries) }
+    private var searching: Bool { !query.allSatisfy(\.isWhitespace) }
+
+    private var placeName: String {
+        if searching { return "Results" }
+        return switch place {
+        case .all: "All calls"
+        case .noFolder: "No folder"
+        case let .folder(id): book.folder(id)?.name ?? "All calls"
+        }
+    }
+
+    private func listColumn(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Meetings").font(Theme.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                if wide {
+                    Text(placeName).font(Theme.heading).foregroundStyle(Theme.ink).lineLimit(1).accessibilityAddTraits(.isHeader)
+                } else {
+                    Menu(placeName) {
+                        Button("All calls") { show(.all) }
+                        Button("No folder") { show(.noFolder) }
+                        Divider()
+                        ForEach(sortedFolders) { folder in Button(folder.name) { show(.folder(folder.id)) } }
+                        Button("New Folder…") { ask(.new(moving: nil)) }.disabled(folderProblem != nil)
+                    }
+                    .menuStyle(.borderlessButton).font(Theme.heading).fixedSize()
+                }
                 Spacer()
-                if !entries.isEmpty { Text("\(entries.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
-                Button { ask(.new(moving: nil)) } label: { Image(systemName: "folder.badge.plus") }
-                    .buttonStyle(.plain).foregroundStyle(Theme.ink2).disabled(folderProblem != nil)
-                    .help("New folder…").accessibilityLabel("New folder")
+                if !entries.isEmpty { Text("\(shown.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
             }
-            .padding(.horizontal, Theme.s5).padding(.top, 44).padding(.bottom, Theme.s3)
+            // Without the folder column the title sits under the window buttons.
+            .padding(.horizontal, Theme.s4).padding(.top, wide ? Theme.s4 : 44).padding(.bottom, Theme.s3)
             .alert(askTitle, isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }) {
                 Button("Yes, Always") {
                     if let asked = asking {
@@ -92,73 +187,16 @@ struct MeetingsWindow: View {
             searchField
             if let folderProblem {
                 Text(folderProblem).font(Theme.caption).foregroundStyle(Theme.attention).textSelection(.enabled)
-                    .padding(.horizontal, Theme.s5).padding(.bottom, Theme.s2)
+                    .padding(.horizontal, Theme.s4).padding(.bottom, Theme.s2)
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
-                        let sections = book.sections(searching ? [] : entries)
-                        if searching {
-                            ForEach(results, id: \.meeting.id) { row($0.meeting, recent: false, folder: $0.folder ?? "No folder") }
-                        } else if !sections.folders.isEmpty {
-                            Section {
-                                if !foldersHidden {
-                                    ForEach(sections.folders, id: \.folder.id) { userFolder($0.folder, $0.meetings) }
-                                }
-                                Theme.line.frame(height: 1).padding(.horizontal, Theme.s3).padding(.vertical, Theme.s3)
-                            } header: { foldersHeader }
-                        }
-                        ForEach(Self.days(CallFolders.items(sections.rest)), id: \.0) { day, items, recent in
-                            Section {
-                                ForEach(items) { item in
-                                    switch item {
-                                    case let .meeting(entry): row(entry, recent: recent)
-                                    case let .folder(key, name, meetings): folder(key, name, meetings)
-                                    }
-                                }
-                            } header: {
-                                sectionHeader(day)
-                                    .overlay { DropRing(on: dropTarget == day) }
-                                    .onDrop(of: [MeetingDrag.type], isTargeted: targeted(day)) { drop($0, into: nil) }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s4)
-                    .animation(Theme.gentle, value: entries)
-                    .animation(Theme.gentle, value: book)
-                    // A new list when a title or a folder choice changes: the lazy list otherwise keeps showing old
-                    // rows (old title, old menu) for Meetings in a folder.
-                    .id(ListIdentity(book: book, titles: entries.map(\.title), query: query))
-                }
-                // A Meeting picked from elsewhere (a notification, the first one on opening) must be on screen.
-                .onChange(of: model.selection, initial: true) { _, id in
-                    openFolder(of: id)
-                    withAnimation(Theme.snappy) { proxy.scrollTo(id) }
-                }
-                .onChange(of: entries.isEmpty) { openFolder(of: model.selection) }
+            if !searching, case let .folder(id) = place, !book.autoNames(in: id).isEmpty {
+                Text("Auto-adds \(book.autoNames(in: id).joined(separator: ", "))")
+                    .font(Theme.meta).foregroundStyle(Theme.ink3).lineLimit(2)
+                    .padding(.horizontal, Theme.s4).padding(.bottom, Theme.s2)
             }
-            .focusable()
-            .focused($listFocused)
-            .focusEffectDisabled()
-            .onMoveCommand { direction in
-                if direction == .up || direction == .down { step(direction == .up ? -1 : 1) }
-            }
-            .onKeyPress(.escape) {
-                guard searching else { return .ignored }
-                query = ""
-                return .handled
-            }
-            .onKeyPress(.return) { selected.map { beginRename($0) } != nil ? .handled : .ignored }
-            .onDeleteCommand { if let entry = selected, !entry.isBusy { deleting = entry } }
-            .overlay {
-                if searching, !entries.isEmpty, results.isEmpty {
-                    Text("No Meeting or folder name matches.").font(Theme.meta).foregroundStyle(Theme.ink3).padding(Theme.s5)
-                }
-                if entries.isEmpty {
-                    Text("Your Meetings will appear here.").font(Theme.meta).foregroundStyle(Theme.ink3).padding(Theme.s5)
-                }
-            }
+            callList
         }
+        .background(Theme.sidebar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.list")
         .alert(promptTitle, isPresented: Binding { prompt != nil } set: { if !$0 { prompt = nil } }) {
@@ -168,22 +206,83 @@ struct MeetingsWindow: View {
         }
         .confirmationDialog("Remove the folder “\(removing?.name ?? "")”?",
                             isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }) {
-            Button("Remove Folder") { if let folder = removing { changeFolders { $0.remove(folder: folder.id) } } }
+            Button("Remove Folder") {
+                if let folder = removing {
+                    if place == .folder(folder.id) { place = .all }
+                    changeFolders { $0.remove(folder: folder.id) }
+                }
+            }
         } message: {
             Text("Only the grouping is removed. Its Meetings and files stay.")
         }
+    }
+
+    private var callList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Theme.s2) {
+                    ForEach(FolderBook.days(shown), id: \.day) { group in
+                        HStack(alignment: .top, spacing: Theme.s1) {
+                            DayStamp(day: group.day)
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(group.meetings) { row($0) }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.s2).padding(.bottom, Theme.s4)
+                .animation(Theme.gentle, value: entries)
+                .animation(Theme.gentle, value: book)
+                // A new list when a title or a folder choice changes: the lazy list otherwise keeps showing old
+                // rows (old title, old menu).
+                .id(ListIdentity(book: book, titles: entries.map(\.title), query: query, place: place))
+            }
+            // A Meeting picked from elsewhere (a notification, the first one on opening) must be on screen.
+            .onChange(of: model.selection, initial: true) { _, id in
+                reveal(id)
+                withAnimation(Theme.snappy) { proxy.scrollTo(id) }
+            }
+            .onChange(of: entries.isEmpty) { reveal(model.selection) }
+        }
+        .focusable()
+        .focused($listFocused)
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            if direction == .up || direction == .down { step(direction == .up ? -1 : 1) }
+        }
+        .onKeyPress(.escape) {
+            guard searching else { return .ignored }
+            query = ""
+            return .handled
+        }
+        .onKeyPress(.return) { selected.map { beginRename($0) } != nil ? .handled : .ignored }
+        .onDeleteCommand { if let entry = selected, !entry.isBusy { deleting = entry } }
+        .overlay(alignment: .top) {
+            if shown.isEmpty {
+                Text(emptyText).font(Theme.meta).foregroundStyle(Theme.ink3).multilineTextAlignment(.center).padding(Theme.s5)
+            }
+        }
+    }
+
+    private var emptyText: String {
+        if entries.isEmpty { return "Your Meetings will appear here." }
+        if searching { return "No call or folder is named “\(query)”." }
+        return place == .noFolder ? "Every call is in a folder." : "No calls here yet. Drag a call onto this folder."
+    }
+
+    /// A newly selected Meeting that the list doesn't show (a new recording, a notification) brings up "All calls".
+    private func reveal(_ id: String?) {
+        guard entries.contains(where: { $0.id == id }), !shown.contains(where: { $0.id == id }) else { return }
+        query = ""
+        place = .all
     }
 
     private struct ListIdentity: Hashable {
         let book: FolderBook
         let titles: [String]
         let query: String
+        let place: FolderBook.Place
     }
-
-    // MARK: Search
-
-    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
-    private var results: [(meeting: MeetingEntry, folder: String?)] { book.search(query, in: entries) }
 
     private var searchField: some View {
         HStack(spacing: Theme.s2) {
@@ -200,73 +299,22 @@ struct MeetingsWindow: View {
                     .buttonStyle(.plain).foregroundStyle(Theme.ink3).accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, Theme.s3).padding(.vertical, Theme.s2 - 2)
+        .padding(.horizontal, Theme.s2).padding(.vertical, Theme.s2 - 2)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.r1, style: .continuous))
-        .padding(.horizontal, Theme.s4).padding(.bottom, Theme.s2)
+        .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s2)
         .background { Button("Find") { searchFocused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
     }
 
     /// The row above (-1) or below (1) the selected one.
     private func step(_ by: Int) {
-        let rows: [MeetingEntry]
-        if searching {
-            rows = results.map(\.meeting)
-        } else {
-            let sections = book.sections(entries)
-            rows = sections.folders.flatMap { !foldersHidden && openFolders.contains(Self.openKey($0.folder)) ? $0.meetings : [] }
-                + CallFolders.visible(CallFolders.items(sections.rest), open: openFolders)
-        }
+        let rows = shown
         let next = rows.firstIndex { $0.id == model.selection }.map { $0 + by } ?? 0
         guard rows.indices.contains(next) else { return }
         // Typing goes on in the search field while the arrows move the selection.
         if searchFocused { withAnimation(Theme.snappy) { model.selection = rows[next].id } } else { select(rows[next]) }
     }
 
-    private var foldersHeader: some View {
-        Button { withAnimation(Theme.snappy) { foldersHidden.toggle() } } label: {
-            HStack(spacing: Theme.s1) {
-                sectionHeader("Folders")
-                Image(systemName: foldersHidden ? "chevron.right" : "chevron.down").font(Theme.meta).foregroundStyle(Theme.ink3)
-                    .padding(.trailing, Theme.s3).padding(.top, Theme.s2)
-            }
-            .background(Theme.sidebar)
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(foldersHidden ? "closed" : "open")
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
-            .padding(.horizontal, Theme.s3).padding(.top, Theme.s3).padding(.bottom, Theme.s1 + 2)
-            .frame(maxWidth: .infinity, alignment: .leading).background(Theme.sidebar)
-            .accessibilityAddTraits(.isHeader)
-    }
-
     // MARK: Folders
-
-    private static func openKey(_ folder: FolderBook.Folder) -> String { "user:\(folder.id)" }
-
-    @ViewBuilder private func userFolder(_ folder: FolderBook.Folder, _ meetings: [MeetingEntry]) -> some View {
-        let key = Self.openKey(folder)
-        let open = openFolders.contains(key)
-        FolderRow(name: folder.name, count: meetings.count, open: open) { toggleOpen(key) }
-            .overlay { DropRing(on: dropTarget == key) }
-            .onDrop(of: [MeetingDrag.type], isTargeted: targeted(key)) { drop($0, into: folder.id) }
-            .contextMenu {
-                Button("Rename Folder…") { ask(.rename(folder)) }
-                ForEach(autoChoices(folder.id, meetings), id: \.self) { name in
-                    Toggle("Auto-add “\(name)” calls", isOn: Binding { book.autoAdds(name, to: folder.id) } set: { on in
-                        changeFolders { $0.setAutoAdd(on, name: name, folder: folder.id, among: entries) }
-                    })
-                }
-                Divider()
-                Button("Remove Folder…") { removing = folder }
-            }
-        if open {
-            AutoAddNote(names: book.autoNames(in: folder.id))
-            ForEach(meetings) { row($0, recent: false).padding(.leading, Theme.s4) }
-        }
-    }
 
     @ViewBuilder private func folderActions(_ entry: MeetingEntry) -> some View {
         let current = book.folder(of: entry)
@@ -290,7 +338,6 @@ struct MeetingsWindow: View {
     private func move(_ entry: MeetingEntry, to id: String) {
         guard book.folder(of: entry)?.id != id else { return }
         changeFolders { $0.move(entry, to: id) }
-        openFolders.insert("user:\(id)")
         askAutoAdd(entry, id)
     }
 
@@ -356,7 +403,6 @@ struct MeetingsWindow: View {
                 id = made
             }
             if let entry, let id {
-                openFolders.insert("user:\(id)")
                 askAutoAdd(entry, id)
             }
         case let .rename(folder):
@@ -386,12 +432,10 @@ struct MeetingsWindow: View {
         }
     }
 
-    private func toggleOpen(_ key: String) {
-        withAnimation(Theme.snappy) { if openFolders.contains(key) { openFolders.remove(key) } else { openFolders.insert(key) } }
-    }
-
-    private func row(_ entry: MeetingEntry, recent: Bool, folder: String? = nil) -> some View {
-        MeetingRow(entry: entry, folder: folder, recent: recent, selected: entry.id == model.selection, focused: listFocused, hover: hovered == entry.id)
+    private func row(_ entry: MeetingEntry) -> some View {
+        // In one folder's list the folder's name says nothing new.
+        let folder = searching || place == .all ? book.folder(of: entry)?.name : nil
+        return MeetingRow(entry: entry, folder: folder, selected: entry.id == model.selection, focused: listFocused, hover: hovered == entry.id)
             .id(entry.id)
             .onDrag { MeetingDrag.provider(entry.id) }
             .onHover { inside in if inside { hovered = entry.id } else if hovered == entry.id { hovered = nil } }
@@ -401,43 +445,10 @@ struct MeetingsWindow: View {
             .transition(Theme.rise)
     }
 
-    /// The Meetings of one name: a header that opens and closes, and their rows with full dates.
-    @ViewBuilder private func folder(_ key: String, _ name: String, _ meetings: [MeetingEntry]) -> some View {
-        let open = openFolders.contains(key)
-        FolderRow(name: name, count: meetings.count, open: open, sameName: true) { toggleOpen(key) }
-        if open {
-            ForEach(meetings) { row($0, recent: false).padding(.leading, Theme.s4) }
-        }
-    }
-
-    private func openFolder(of id: String?) {
-        if let entry = entries.first(where: { $0.id == id }), let folder = book.folder(of: entry) {
-            foldersHidden = false
-            openFolders.insert(Self.openKey(folder))
-        }
-        for case let .folder(key, _, meetings) in CallFolders.items(book.sections(entries).rest) where meetings.contains(where: { $0.id == id }) {
-            openFolders.insert(key)
-        }
-    }
-
     private func select(_ entry: MeetingEntry) {
         listFocused = true
         if renaming != entry.id { renaming = nil }
         withAnimation(Theme.snappy) { model.selection = entry.id }
-    }
-
-    /// Rows grouped under Today, Yesterday, a weekday of the last week (`recent`: rows show only the time), or the month.
-    static func days(_ items: [CallFolders.Item]) -> [(String, [CallFolders.Item], Bool)] {
-        let calendar = Calendar.current
-        let weekAgo = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now)!)
-        var groups: [(String, [CallFolders.Item], Bool)] = []
-        for item in items {
-            let date = item.date, recent = date >= weekAgo
-            let day = calendar.isDateInToday(date) ? "Today" : calendar.isDateInYesterday(date) ? "Yesterday"
-                : recent ? date.formatted(.dateTime.weekday(.wide)) : date.formatted(.dateTime.month(.wide).year())
-            if groups.last?.0 == day { groups[groups.count - 1].1.append(item) } else { groups.append((day, [item], recent)) }
-        }
-        return groups
     }
 
     // MARK: Detail
@@ -538,31 +549,29 @@ struct MeetingsWindow: View {
 
 struct MeetingRow: View {
     let entry: MeetingEntry
-    /// Shown in search results.
+    /// The folder's name, where the list mixes folders.
     var folder: String?
-    let recent: Bool
     let selected: Bool
     let focused: Bool
     let hover: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(entry.title).font(Theme.uiStrong).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
-            HStack(spacing: Theme.s1 + 2) {
-                Text(entry.date.formatted(recent ? .dateTime.hour().minute() : .dateTime.day().month(.abbreviated).hour().minute())).fixedSize()
-                if let minutes = entry.minutes { Text("·").foregroundStyle(Theme.ink3).accessibilityHidden(true); Text("\(minutes) min").fixedSize() }
-                Spacer(minLength: 0)
-                StateBadge(state: entry.state).fixedSize().layoutPriority(1)
+            HStack(spacing: Theme.s1) {
+                Text(entry.date.formatted(.dateTime.hour().minute())).fixedSize()
+                // The status takes the length's place: both don't fit.
+                if entry.state.label == nil, let minutes = entry.minutes { Text("·").foregroundStyle(Theme.ink3).accessibilityHidden(true); Text("\(minutes) min").fixedSize() }
+                Spacer(minLength: Theme.s1)
+                if entry.state.label != nil {
+                    StateBadge(state: entry.state).fixedSize().layoutPriority(1)
+                } else if let folder {
+                    Text(folder).foregroundStyle(Theme.ink3)
+                }
             }
-            .font(Theme.meta).foregroundStyle(Theme.ink2).lineLimit(1)
-            if let folder {
-                Label(folder, systemImage: "folder").font(Theme.caption).foregroundStyle(Theme.ink3).lineLimit(1)
-            }
-            if case .needsAttention(let reason) = entry.state {
-                Text(reason).font(Theme.meta).foregroundStyle(Theme.ink2).lineLimit(2).padding(.top, 1)
-            }
+            .font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink2).lineLimit(1)
         }
-        .padding(.horizontal, Theme.s3).padding(.vertical, Theme.s2 + 1)
+        .padding(.horizontal, Theme.s2 + 2).padding(.vertical, Theme.s2 - 1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if selected {

@@ -70,6 +70,27 @@ public struct FolderBook: Codable, Hashable, Sendable {
         }
     }
 
+    /// What the call list shows.
+    public enum Place: Hashable, Sendable { case all, noFolder, folder(String) }
+
+    /// The list for a place, in the order of `entries`. A search looks everywhere, whatever the place.
+    public func meetings(in place: Place, query: String = "", of entries: [MeetingEntry]) -> [MeetingEntry] {
+        if !query.allSatisfy(\.isWhitespace) { return search(query, in: entries).map(\.meeting) }
+        return switch place {
+        case .all: entries
+        case .noFolder: entries.filter { folder(of: $0) == nil }
+        case let .folder(id): entries.filter { folder(of: $0)?.id == id }
+        }
+    }
+
+    /// Newest-first `meetings` cut where the day changes.
+    public static func days(_ meetings: [MeetingEntry], calendar: Calendar = .current) -> [(day: Date, meetings: [MeetingEntry])] {
+        meetings.reduce(into: []) { days, entry in
+            let day = calendar.startOfDay(for: entry.date)
+            if days.last?.day == day { days[days.count - 1].meetings.append(entry) } else { days.append((day, [entry])) }
+        }
+    }
+
     /// The new folder's id. A name that exists already gives that folder.
     public mutating func create(_ name: String) throws -> String {
         let name = try Self.clean(name)

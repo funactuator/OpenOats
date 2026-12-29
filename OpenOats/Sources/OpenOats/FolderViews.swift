@@ -27,42 +27,40 @@ struct DropRing: View {
     }
 }
 
-/// A folder's row in the list: open or closed, name and count.
-struct FolderRow: View {
+/// A line of the folder column: icon, name and how many calls.
+struct FolderItem: View {
     let name: String
+    let symbol: String
     let count: Int
-    let open: Bool
-    /// Calls of one name grouped by the app, not a folder the owner made: another icon.
-    var sameName = false
-    let toggle: () -> Void
+    let on: Bool
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: Theme.s2) {
-                Image(systemName: sameName ? (open ? "square.stack.fill" : "square.stack") : open ? "folder.fill" : "folder").foregroundStyle(Theme.ink3)
-                Text(name).font(Theme.ui).foregroundStyle(Theme.ink).lineLimit(1)
-                Spacer()
-                Text("\(count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
-                Image(systemName: open ? "chevron.down" : "chevron.right").font(Theme.meta).foregroundStyle(Theme.ink3)
-            }
-            .padding(.horizontal, Theme.s3).padding(.vertical, Theme.s2)
-            .contentShape(Rectangle())
+        HStack(spacing: Theme.s2) {
+            Image(systemName: symbol).foregroundStyle(on ? Theme.accent : Theme.ink3).frame(width: 18)
+            Text(name).font(on ? Theme.uiStrong : Theme.ui).foregroundStyle(Theme.ink).lineLimit(1)
+            Spacer(minLength: Theme.s1)
+            Text("\(count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
         }
-        .buttonStyle(.plain)
-        .help(sameName ? "Calls with the same name, grouped by the app" : "")
-        .accessibilityLabel(sameName ? "\(name), \(count) calls with this name" : "\(name), \(count) meetings")
-        .accessibilityValue(open ? "open" : "closed")
+        .padding(.horizontal, Theme.s2).frame(height: 30)
+        .background(on ? Theme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: Theme.r1, style: .continuous))
+        .contentShape(Rectangle())
     }
 }
 
-/// Under an open folder: which names go there on their own.
-struct AutoAddNote: View {
-    let names: [String]
+/// The date beside a day's calls, written once.
+struct DayStamp: View {
+    let day: Date
 
     var body: some View {
-        Text(names.isEmpty ? "No auto-add." : "Auto-adds: \(names.joined(separator: ", "))")
-            .font(Theme.caption).foregroundStyle(Theme.ink3).lineLimit(2)
-            .padding(.horizontal, Theme.s3).padding(.leading, Theme.s4)
-            .help("Right-click the folder to change this")
+        VStack(spacing: 0) {
+            Text(day.formatted(.dateTime.day())).font(.system(size: 17, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.ink2)
+            Text(day.formatted(.dateTime.month(.abbreviated))).font(Theme.caption).foregroundStyle(Theme.ink3)
+            if !Calendar.current.isDate(day, equalTo: .now, toGranularity: .year) {
+                Text(day.formatted(.dateTime.year())).font(Theme.caption).foregroundStyle(Theme.ink3)
+            }
+        }
+        .frame(width: 34).padding(.top, Theme.s2 - 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }

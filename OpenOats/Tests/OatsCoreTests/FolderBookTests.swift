@@ -81,6 +81,24 @@ import Testing
         #expect(book.search("zzz", in: all).isEmpty)
     }
 
+    @Test func placesAndDays() throws {
+        var book = FolderBook()
+        let work = try book.create("Clients")
+        func at(_ id: String, _ time: TimeInterval) -> MeetingEntry {
+            MeetingEntry(id: id, title: id, date: Date(timeIntervalSince1970: time), duration: nil,
+                         state: .done, folder: nil, meetingFile: nil)
+        }
+        let all = [at("c", 90_000), at("b", 100), at("a", 50)]
+        book.move(all[1], to: work)
+        #expect(book.meetings(in: .all, of: all) == all)
+        #expect(book.meetings(in: .noFolder, of: all).map(\.id) == ["c", "a"])
+        #expect(book.meetings(in: .folder(work), of: all).map(\.id) == ["b"])
+        #expect(book.meetings(in: .noFolder, query: "clients", of: all).map(\.id) == ["b"])
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        #expect(FolderBook.days(all, calendar: utc).map { $0.meetings.map(\.id) } == [["c"], ["b", "a"]])
+    }
+
     @Test func folderNames() throws {
         var book = FolderBook()
         let work = try book.create(" Work ")
