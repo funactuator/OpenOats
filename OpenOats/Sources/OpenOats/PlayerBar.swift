@@ -35,7 +35,7 @@ final class MeetingPlayer: ObservableObject {
         }
         guard let pair = CleanAudio.pair(in: files), !usingClean else { return }
         cleaning = true
-        let clean = await AudioCleaner.shared.clean(files)
+        let clean = await AppModel.cleaner.clean(files)
         guard !Task.isCancelled, urls == files else { return }
         cleaning = false
         guard let clean else { return }

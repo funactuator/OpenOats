@@ -208,12 +208,16 @@ public enum CleanAudio {
     }
 }
 
-/// Makes cleaned copies off the main thread, one at a time; asking again for one being made waits for it.
+/// Has cleaned copies made, one at a time; asking again for one being made waits for it. The work is the `runner`'s: an
+/// `oats clean` child for the app, as a crash in the canceller's native code must not end a recording.
 public actor AudioCleaner {
-    public static let shared = AudioCleaner()
-
+    /// Makes the copy for this Mic and System track, or not.
+    public typealias Runner = @Sendable (_ mic: URL, _ system: URL) async -> Void
+    private let runner: Runner
     private var jobs: [URL: Task<URL?, Never>] = [:]
     private var last: Task<URL?, Never>?
+
+    public init(runner: @escaping Runner) { self.runner = runner }
 
     /// The cleaned Mic track for these tracks, or nil when there is none to make (or it failed).
     public func clean(_ files: [URL]) async -> URL? {
@@ -221,11 +225,12 @@ public actor AudioCleaner {
         let destination = CleanAudio.url(besides: pair.mic)
         if FileManager.default.fileExists(atPath: destination.path) { return destination }
         if let job = jobs[destination] { return await job.value }
-        guard let installed = LocalVQE.Files.installed else { return nil }
+        guard LocalVQE.Files.installed != nil else { return nil }
         let previous = last
-        let job = Task.detached(priority: .utility) { () -> URL? in
+        let job = Task.detached(priority: .utility) { [runner] () -> URL? in
             _ = await previous?.value
-            return try? CleanAudio.make(mic: pair.mic, system: pair.system, canceller: LocalVQE(files: installed))
+            await runner(pair.mic, pair.system)
+            return FileManager.default.fileExists(atPath: destination.path) ? destination : nil
         }
         jobs[destination] = job
         last = job

@@ -87,6 +87,34 @@ private func meeting() throws -> (folder: MeetingFolder, mic: URL, system: URL) 
         #expect(decibels(output[heard..<3 * heard]) < decibels(input[heard..<3 * heard]) - 15)
     }
 
+    @Test func aCleanUpThatDiesGivesNoCopyAndHoldsNothingUp() async throws {
+        let m = try meeting()
+        // Stands in for a child that crashes: it writes nothing.
+        let files = LocalVQE.Files.installed != nil
+        let cleaner = AudioCleaner { _, _ in }
+        #expect(await cleaner.clean([m.mic, m.system]) == nil)
+        let next = AudioCleaner { mic, _ in FileManager.default.createFile(atPath: CleanAudio.url(besides: mic).path, contents: Data()) }
+        #expect(await next.clean([m.mic, m.system]) == (files ? CleanAudio.url(besides: m.mic) : nil))
+    }
+
+    /// The app's child: `oats clean`, over a half-written copy a crashed one left behind.
+    @Test(.enabled(if: LocalVQE.Files.installed != nil && RecordCommandTests.oats != nil)) func theChildCleansAMeeting() throws {
+        let m = try meeting()
+        let partial = m.folder.url.appendingPathComponent("mic-clean-2.partial.m4a")
+        FileManager.default.createFile(atPath: partial.path, contents: Data("half".utf8))
+        let process = Process()
+        process.executableURL = RecordCommandTests.oats
+        process.arguments = ["clean", m.mic.path, m.system.path]
+        process.environment = ProcessInfo.processInfo.environment.merging(["OATS_APP_CHILD": "1"]) { $1 }
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(abs(TrackAudio.duration(of: CleanAudio.url(besides: m.mic)) - TrackAudio.duration(of: m.mic)) < 0.1)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
     /// For measuring on a copy of a Meeting's tracks: `OATS_CLEAN_DIR=<folder with mic.m4a and system.m4a>`.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OATS_CLEAN_DIR"] != nil)) func cleansAFolder() throws {
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["OATS_CLEAN_DIR"]!)

@@ -408,7 +408,7 @@ final class AppModel: ObservableObject {
     }
 
     /// An `oats` child at background priority that exits with the app.
-    private static func oatsChild(_ arguments: String...) -> Process {
+    nonisolated private static func oatsChild(_ arguments: String...) -> Process {
         let process = Process()
         process.executableURL = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("oats")
         process.arguments = arguments
@@ -418,6 +418,16 @@ final class AppModel: ObservableObject {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         return process
+    }
+
+    /// Echo clean-up for playback, each in its own `oats clean` child.
+    static let cleaner = AudioCleaner { mic, system in
+        await withCheckedContinuation { (exited: CheckedContinuation<Void, Never>) in
+            let process = oatsChild("clean", mic.path, system.path)
+            process.qualityOfService = .utility // the user may be waiting for it in the player
+            process.terminationHandler = { _ in exited.resume() }
+            do { try process.run() } catch { exited.resume() }
+        }
     }
 
     /// Fetches the on-device model now, so the first Meeting doesn't wait for it.
@@ -443,7 +453,7 @@ final class AppModel: ObservableObject {
             if settings.load().google.copiesToDrive { _ = try? folder.updateStatus { $0.drive = $0.drive ?? DriveCopy() } }
             syncDrive()
             let tracks = store.entries(notesFolder: folder.url).first { $0.folder == folder }?.playableAudio ?? []
-            Task { _ = await AudioCleaner.shared.clean(tracks) } // ready before the Meeting is opened
+            Task { _ = await Self.cleaner.clean(tracks) } // ready before the Meeting is opened
         case .needsAttention: Notifier.post("A Meeting needs attention", status?.lastError ?? "", meeting: folder.id)
         case .processing where !folder.isBusy: fail(folder, "Processing stopped unexpectedly.")
         default: break // deleted, or another OpenOats (the CLI) is processing it

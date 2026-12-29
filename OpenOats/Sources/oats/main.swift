@@ -9,6 +9,7 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] > meeting.md
        oats notes <meeting>
        oats record [--fake-source] [--seconds <n>] [--notes-folder <dir>]
        oats recover [--notes-folder <dir>]
+       oats clean <mic.m4a> <system.m4a>
        oats download
        oats calls
 """
@@ -85,6 +86,11 @@ do {
         guard args.count == 1, let folder = meetingStore.folder(id: args[0]) else { throw CLIError("No Meeting \(args.joined()).") }
         if try folder.readStatus().state == .done { try Processing.prepareReprocess(folder) }
         print(try await run(folder, options))
+    case ("clean", 3):
+        // The app runs this as a child: the echo canceller is native code, and a crash in it ends only this process.
+        guard let installed = LocalVQE.Files.installed else { throw CLIError("The echo canceller isn't installed.") }
+        let mic = URL(fileURLWithPath: args[1]), system = URL(fileURLWithPath: args[2])
+        print(try CleanAudio.make(mic: mic, system: system, canceller: LocalVQE(files: installed)).path)
     case ("download", 1): try await OnDeviceTranscription(language: settings.load().language).download() // onboarding
     case ("notes", 2): print(try await notesCommand(args[1]), terminator: "")
     case ("recover", _):
