@@ -56,6 +56,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
                 teardown()
                 throw error
             }
+            followRawMic()
             for (track, error) in problems {
                 lastProblem[track] = error.localizedDescription
                 onProblem(error.localizedDescription)
@@ -148,6 +149,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
                 if lastProblem[track] != message { onProblem(message) }
                 lastProblem[track] = message
             }
+            if track == .mic { followRawMic() }
         }
         pending[track] = item
         queue.asyncAfter(deadline: .now() + (delay ?? (deviceChanged ? 0.5 : 0)), execute: item)
@@ -189,9 +191,11 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
         silentFor >= stallAfter * Double(1 << min(tries, 3)) && (!started || (hasWorked && outputRunning))
     }
 
+    /// The raw mic, only beside a voice-processed Mic track: a plain one is the raw mic. After the tracks have started,
+    /// as Core Audio starts things one by one.
+    private func followRawMic() { rawMic.follow(mic.processed ? mic.device : nil, deliverRaw) }
+
     private func startMic() throws {
-        // Only beside a voice-processed Mic track: a plain one is the raw mic.
-        defer { rawMic.follow(mic.processed ? mic.device : nil, deliverRaw) }
         guard let deliver else { return }
         guard let device = AudioDevices.fallbackMic(excluding: stalledMics) ?? AudioDevices.defaultInput else {
             mic.stop()

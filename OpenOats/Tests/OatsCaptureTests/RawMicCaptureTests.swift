@@ -70,4 +70,22 @@ import Testing
         engine.stop()
         try engine.inputNode.setVoiceProcessingEnabled(false)
     }
+
+    /// `RAWPROBE_CALL=1`, while another program holds the mic through voice processing: does the raw mic slow down a
+    /// start or a stop, or cost the Mic track any sound?
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RAWPROBE_CALL"] != nil)) func startsAsFastWithIt() throws {
+        for withRaw in [true, false, true, false, true, false] {
+            let live = LiveCapture(), mic = Meter(), raw = Meter()
+            if withRaw { live.onRawMic { raw.add($0.samples, $0.hostTime) } }
+            let began = Date()
+            try live.start { if $0.track == .mic { mic.add($0.samples.map { Float($0) / 32768 }, $0.hostTime) } }
+            let started = Date()
+            Thread.sleep(forTimeInterval: 1.5)
+            let stopping = Date()
+            live.stop()
+            print("raw", withRaw, "start ms", Int(started.timeIntervalSince(began) * 1000), "stop ms", Int(Date().timeIntervalSince(stopping) * 1000))
+            mic.report("  mic"); raw.report("  raw")
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+    }
 }
