@@ -10,6 +10,7 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] > meeting.md
        oats record [--fake-source] [--seconds <n>] [--notes-folder <dir>]
        oats recover [--notes-folder <dir>]
        oats clean <mic.m4a> <system.m4a> [google|localvqe-1.3|localvqe-1.4]
+       oats compare [<meeting-id>]
        oats download
        oats calls
 """
@@ -96,6 +97,8 @@ do {
         guard let cleaner = args.count == 4 ? EchoCleaner(rawValue: args[3]) : .localVQE13 else { throw CLIError(usage) }
         let mic = URL(fileURLWithPath: args[1]), system = URL(fileURLWithPath: args[2])
         print(try CleanAudio.make(mic: mic, system: system, canceller: cleaner.canceller(), cleaner: cleaner).path)
+    case ("compare", 1): compareList()
+    case ("compare", 2): try compareCommand(args[1])
     case ("download", 1): try await OnDeviceTranscription(language: settings.load().language).download() // onboarding
     case ("notes", 2): print(try await notesCommand(args[1]), terminator: "")
     case ("recover", _):
