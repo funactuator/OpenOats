@@ -76,9 +76,6 @@ final class AppModel: ObservableObject {
             _exit(1)
         }
         hangWatchdog?.start()
-        if ProcessInfo.processInfo.environment["OATS_HANG_TEST"] != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Thread.sleep(forTimeInterval: 600) }
-        }
     }
 
     /// Closing the lid (or any sleep) ends the recording, and the Meeting is processed like any other: the `oats`
