@@ -149,11 +149,20 @@ import Testing
         let input = ws.root.appendingPathComponent("import.wav")
         try ws.pcm(seconds: 1).write(to: input)
         let imported = try ws.store.importAudio([input], startedAt: Workspace.start + 120)
+        let raw = try ws.recordedMeeting(start: Workspace.start + 180)
 
         let entries = ws.store.entries(notesFolder: ws.notesFolder)
         let audio = { (f: MeetingFolder) in entries.first { $0.folder?.id == f.id }?.audioFiles.map(\.lastPathComponent).sorted() }
+        let playable = { (f: MeetingFolder) in entries.first { $0.folder?.id == f.id }?.playableAudio.map(\.lastPathComponent).sorted() }
         #expect(audio(kept) == ["mic.m4a", "system.m4a"])
         #expect(audio(dropped) == [])
         #expect(audio(imported) == ["mixed.wav"])
+        #expect(playable(kept) == ["mic.m4a", "system.m4a"])
+        #expect(playable(imported) == [], "an imported Meeting is still processing")
+        #expect(imported.playableAudio.map(\.lastPathComponent) == ["mixed.wav"])
+        #expect(kept.playableAudio.map(\.lastPathComponent).sorted() == ["mic.m4a", "system.m4a"])
+        #expect(imported.playableAudio.map(\.lastPathComponent) == ["mixed.wav"])
+        // Raw tracks are never played, and neither is a Meeting still being processed.
+        #expect(raw.playableAudio.isEmpty && playable(raw) == [])
     }
 }

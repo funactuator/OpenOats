@@ -5,7 +5,8 @@ import SwiftUI
 /// The window: the meeting list on the left, the rendered Meeting file on the right. Drop an audio file to import it.
 struct MeetingsWindow: View {
     @ObservedObject var model: AppModel
-    @State private var entries: [MeetingEntry] = []
+    @StateObject private var loader = MeetingListLoader()
+    private var entries: [MeetingEntry] { loader.entries }
     @State private var renaming: MeetingEntry.ID?
     @State private var deleting: MeetingEntry?
     @State private var problem: String?
@@ -13,6 +14,7 @@ struct MeetingsWindow: View {
     @FocusState private var listFocused: Bool
     // One hovered row for the whole list: a row's own hover flag stays on when the list moves under a still cursor.
     @State private var hovered: String?
+    @State private var openFolders: Set<String> = []
 
     private var notesFolder: URL { model.settings.load().notesFolder }
     private var selected: MeetingEntry? { entries.first { $0.id == model.selection } }
@@ -31,10 +33,14 @@ struct MeetingsWindow: View {
             withAnimation(Theme.snappy) { dropping = targeted }
         }
         .onAppear {
+            loader.didApply = { ensureSelection($0) }
             refresh()
             listFocused = true
         }
-        .onReceive(model.objectWillChange) { DispatchQueue.main.async { refresh() } }
+        .onReceive(model.objectWillChange) { _ in
+            let store = model.store, folder = notesFolder
+            loader.modelChanged({ [model] in Self.inputs(model) }) { [store, folder] in store.entries(notesFolder: folder) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
         .confirmationDialog("Delete this Meeting?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
             Button("Delete", role: .destructive) { if let entry = deleting { perform { try model.store.delete(entry) } } }
@@ -57,9 +63,14 @@ struct MeetingsWindow: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
-                        ForEach(Self.days(entries), id: \.0) { day, rows, recent in
+                        ForEach(Self.days(CallFolders.items(entries)), id: \.0) { day, items, recent in
                             Section {
-                                ForEach(rows) { row($0, recent: recent) }
+                                ForEach(items) { item in
+                                    switch item {
+                                    case let .meeting(entry): row(entry, recent: recent)
+                                    case let .folder(key, name, meetings): folder(key, name, meetings)
+                                    }
+                                }
                             } header: {
                                 Text(day).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
                                     .padding(.horizontal, Theme.s3).padding(.top, Theme.s3).padding(.bottom, Theme.s1 + 2)
@@ -71,15 +82,24 @@ struct MeetingsWindow: View {
                     .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s4)
                     .animation(Theme.gentle, value: entries)
                 }
-                .onChange(of: model.selection) { _, id in withAnimation(Theme.snappy) { proxy.scrollTo(id) } }
+                // A Meeting picked from elsewhere (a notification, the first one on opening) must be on screen.
+                .onChange(of: model.selection, initial: true) { _, id in
+                    openFolder(of: id)
+                    withAnimation(Theme.snappy) { proxy.scrollTo(id) }
+                }
+                .onChange(of: entries.isEmpty) { openFolder(of: model.selection) }
             }
             .focusable()
             .focused($listFocused)
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                guard let i = entries.firstIndex(where: { $0.id == model.selection }) else { return }
+                let rows = CallFolders.visible(CallFolders.items(entries), open: openFolders)
+                guard let i = rows.firstIndex(where: { $0.id == model.selection }) else {
+                    if let first = rows.first { select(first) }
+                    return
+                }
                 let next = direction == .up ? i - 1 : direction == .down ? i + 1 : i
-                if entries.indices.contains(next) { select(entries[next]) }
+                if rows.indices.contains(next) { select(rows[next]) }
             }
             .onKeyPress(.return) { selected.map { beginRename($0) } != nil ? .handled : .ignored }
             .onDeleteCommand { if let entry = selected, !entry.isBusy { deleting = entry } }
@@ -103,6 +123,36 @@ struct MeetingsWindow: View {
             .transition(Theme.rise)
     }
 
+    /// The Meetings of one name: a header that opens and closes, and their rows with full dates.
+    @ViewBuilder private func folder(_ key: String, _ name: String, _ meetings: [MeetingEntry]) -> some View {
+        let open = openFolders.contains(key)
+        Button {
+            withAnimation(Theme.snappy) { if open { openFolders.remove(key) } else { openFolders.insert(key) } }
+        } label: {
+            HStack(spacing: Theme.s2) {
+                Image(systemName: open ? "folder.fill" : "folder").foregroundStyle(Theme.ink3)
+                Text(name).font(Theme.ui).foregroundStyle(Theme.ink).lineLimit(1)
+                Spacer()
+                Text("\(meetings.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
+                Image(systemName: open ? "chevron.down" : "chevron.right").font(Theme.meta).foregroundStyle(Theme.ink3)
+            }
+            .padding(.horizontal, Theme.s3).padding(.vertical, Theme.s2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name), \(meetings.count) meetings")
+        .accessibilityValue(open ? "open" : "closed")
+        if open {
+            ForEach(meetings) { row($0, recent: false).padding(.leading, Theme.s4) }
+        }
+    }
+
+    private func openFolder(of id: String?) {
+        for case let .folder(key, _, meetings) in CallFolders.items(entries) where meetings.contains(where: { $0.id == id }) {
+            openFolders.insert(key)
+        }
+    }
+
     private func select(_ entry: MeetingEntry) {
         listFocused = true
         if renaming != entry.id { renaming = nil }
@@ -110,15 +160,15 @@ struct MeetingsWindow: View {
     }
 
     /// Rows grouped under Today, Yesterday, a weekday of the last week (`recent`: rows show only the time), or the month.
-    static func days(_ entries: [MeetingEntry]) -> [(String, [MeetingEntry], Bool)] {
+    static func days(_ items: [CallFolders.Item]) -> [(String, [CallFolders.Item], Bool)] {
         let calendar = Calendar.current
         let weekAgo = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now)!)
-        var groups: [(String, [MeetingEntry], Bool)] = []
-        for entry in entries {
-            let date = entry.date, recent = date >= weekAgo
+        var groups: [(String, [CallFolders.Item], Bool)] = []
+        for item in items {
+            let date = item.date, recent = date >= weekAgo
             let day = calendar.isDateInToday(date) ? "Today" : calendar.isDateInYesterday(date) ? "Yesterday"
                 : recent ? date.formatted(.dateTime.weekday(.wide)) : date.formatted(.dateTime.month(.wide).year())
-            if groups.last?.0 == day { groups[groups.count - 1].1.append(entry) } else { groups.append((day, [entry], recent)) }
+            if groups.last?.0 == day { groups[groups.count - 1].1.append(item) } else { groups.append((day, [item], recent)) }
         }
         return groups
     }
@@ -171,10 +221,21 @@ struct MeetingsWindow: View {
         renaming = entry.id
     }
 
+    /// What of the app model can change the list: recording, Processing and queued Meetings. Picking a row doesn't.
+    private static func inputs(_ model: AppModel) -> MeetingListLoader.Inputs {
+        .init(recorder: model.recorder?.folder.id, starting: model.starting, startedAt: model.startedAt,
+              queue: model.queue.map(\.id), processing: model.processingID)
+    }
+
     private func refresh() {
-        let fresh = model.store.entries(notesFolder: notesFolder)
-        if fresh != entries { entries = fresh }
-        if model.selection == nil || selected == nil { model.selection = entries.first?.id }
+        let store = model.store, folder = notesFolder
+        loader.refresh(Self.inputs(model)) { store.entries(notesFolder: folder) }
+    }
+
+    private func ensureSelection(_ fresh: [MeetingEntry]) {
+        if model.selection == nil || !fresh.contains(where: { $0.id == model.selection }) {
+            model.selection = fresh.first?.id
+        }
     }
 
     private func perform(_ action: () throws -> Void) {
@@ -318,7 +379,7 @@ struct MeetingDetail<Actions: View>: View {
                 banner
                 if var file {
                     let _ = file.seek = player.ready ? { player.play(from: $0) } : nil
-                    file.transition(.opacity)
+                    file.equatable().transition(.opacity)
                 } else {
                     placeholder.frame(maxWidth: .infinity).padding(.top, Theme.s7).transition(.opacity)
                 }

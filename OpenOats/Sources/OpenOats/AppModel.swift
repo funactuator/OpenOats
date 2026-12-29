@@ -536,7 +536,7 @@ final class AppModel: ObservableObject {
             Notifier.post("Meeting file ready", name, meeting: folder.id)
             if settings.load().google.copiesToDrive { _ = try? folder.updateStatus { $0.drive = $0.drive ?? DriveCopy() } }
             syncDrive()
-            let tracks = store.entries(notesFolder: folder.url).first { $0.folder == folder }?.playableAudio ?? []
+            let tracks = folder.playableAudio
             Task { _ = await Self.cleaner.clean(tracks) } // ready before the Meeting is opened
         case .needsAttention: Notifier.post("A Meeting needs attention", status?.lastError ?? "", meeting: folder.id)
         case .processing where !folder.isBusy: fail(folder, "Processing stopped unexpectedly.")

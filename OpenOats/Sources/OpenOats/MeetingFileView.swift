@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The rendered Meeting file: Notes as an editorial page, then the Transcript as timed You/Them turns.
 /// Frontmatter is dropped; the H1 is dropped when the header already shows it.
-struct MeetingFileView: View {
+struct MeetingFileView: View, Equatable {
     enum Marker: Hashable { case bullet, number(String), task(Bool) }
     enum Block: Hashable {
         case heading(Int, String), item(Int, Marker, String, [String]), quote(String), code(String), paragraph(String), rule
@@ -16,6 +16,12 @@ struct MeetingFileView: View {
 
     init(markdown: String, title: String) {
         blocks = Self.parse(markdown).filter { $0 != .heading(1, title) }
+    }
+
+    /// The player publishes its time 5 times a second, which re-runs the view that holds this one. The
+    /// transcript only changes when its blocks do, or when the turns' Play buttons appear (seek set) or go.
+    nonisolated static func == (lhs: MeetingFileView, rhs: MeetingFileView) -> Bool {
+        lhs.blocks == rhs.blocks && (lhs.seek == nil) == (rhs.seek == nil)
     }
 
     var body: some View {

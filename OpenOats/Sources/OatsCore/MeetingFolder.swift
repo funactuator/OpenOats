@@ -140,6 +140,12 @@ public struct MeetingFolder: Sendable, Hashable {
             .sorted { ($0.pathExtension == "pcm" ? 0 : 1) < ($1.pathExtension == "pcm" ? 0 : 1) }
     }
 
+    /// The files the window can play: the kept tracks, or none while any track is still raw `.pcm`.
+    public var playableAudio: [URL] {
+        let files = Track.allCases.flatMap(trackFiles)
+        return files.contains { $0.pathExtension == "pcm" } ? [] : files
+    }
+
     /// What Drive still lacks of a finished Meeting marked for copying; empty otherwise. A moved or deleted Meeting
     /// file and deleted audio are skipped.
     public func driveUploads() -> [DriveUpload] {

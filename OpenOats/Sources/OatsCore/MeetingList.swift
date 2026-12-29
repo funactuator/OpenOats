@@ -16,10 +16,7 @@ public struct MeetingEntry: Identifiable, Sendable, Equatable {
     /// Mic, System or mixed track files kept in the Meeting folder.
     public var audioFiles: [URL] { folder.map { f in Track.allCases.flatMap { f.trackFiles($0) } } ?? [] }
     /// The files the window can play: none while recording or Processing, or while any track is still raw `.pcm`.
-    public var playableAudio: [URL] {
-        let files = isBusy ? [] : audioFiles
-        return files.contains { $0.pathExtension == "pcm" } ? [] : files
-    }
+    public var playableAudio: [URL] { isBusy ? [] : folder?.playableAudio ?? [] }
     /// The duration in whole minutes, as the Meeting file's `duration` field gives it.
     public var minutes: Int? { duration.map(MeetingFileWriter.minutes) }
     /// Rename, Delete and Re-process wait until recording and Processing are over.
@@ -134,6 +131,9 @@ struct MeetingFileHeader {
     var date: Date?
     var minutes: Int?
 
+    /// Shared: value type, safe to parse with from several scans at once.
+    private static let iso = Date.ISO8601FormatStyle()
+
     init?(url: URL) {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -145,7 +145,7 @@ struct MeetingFileHeader {
         }
         guard fields["schema"]?.hasPrefix("openoats/") == true else { return nil }
         title = fields["title"].map(Self.unquote)
-        date = fields["date"].flatMap { ISO8601DateFormatter().date(from: $0) }
+        date = fields["date"].flatMap { try? Self.iso.parse($0) }
         minutes = fields["duration"].flatMap { Int($0) }
     }
 
