@@ -56,10 +56,10 @@ extension MeetingStore {
 
     /// Sets the title (frontmatter and H1) and renames the Meeting file to match. An unedited file stays recognised
     /// as unedited, so re-process still replaces it, and keeps the title. Throws `MeetingError.busy` while the
-    /// Meeting is being recorded or processed.
-    public func rename(_ entry: MeetingEntry, to title: String) throws {
+    /// Meeting is being recorded or processed. Returns the entry's id, which changes for a file without a folder.
+    @discardableResult public func rename(_ entry: MeetingEntry, to title: String) throws -> String {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+        guard !title.isEmpty else { return entry.id }
         let lock = try entry.folder?.lock()
         defer { withExtendedLifetime(lock) {} }
         var written: (url: URL, old: String, new: String)?
@@ -86,6 +86,7 @@ extension MeetingStore {
             if $0.meetingFileHash == written.old { $0.meetingFileHash = written.new }
             $0.meetingFile = written.url.path
         }
+        return entry.folder == nil ? written?.url.path ?? entry.id : entry.id
     }
 
     /// Removes the Meeting file and the Meeting folder with its audio. Throws `MeetingError.busy` while the Meeting

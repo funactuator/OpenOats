@@ -15,6 +15,17 @@ struct MeetingsWindow: View {
     // One hovered row for the whole list: a row's own hover flag stays on when the list moves under a still cursor.
     @State private var hovered: String?
     @State private var openFolders: Set<String> = []
+    @State private var book = FolderBook()
+    /// Set while the folders file is there but can't be read.
+    @State private var folderProblem: String?
+    @State private var prompt: FolderPrompt?
+    @State private var folderName = ""
+    @State private var removing: FolderBook.Folder?
+
+    private enum FolderPrompt {
+        case new(moving: MeetingEntry?)
+        case rename(FolderBook.Folder)
+    }
 
     private var notesFolder: URL { model.settings.load().notesFolder }
     private var selected: MeetingEntry? { entries.first { $0.id == model.selection } }
@@ -58,12 +69,25 @@ struct MeetingsWindow: View {
                 Text("Meetings").font(Theme.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !entries.isEmpty { Text("\(entries.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
+                Button { ask(.new(moving: nil)) } label: { Image(systemName: "folder.badge.plus") }
+                    .buttonStyle(.plain).foregroundStyle(Theme.ink2).disabled(folderProblem != nil)
+                    .help("New folder…").accessibilityLabel("New folder")
             }
             .padding(.horizontal, Theme.s5).padding(.top, 44).padding(.bottom, Theme.s3)
+            if let folderProblem {
+                Text(folderProblem).font(Theme.caption).foregroundStyle(Theme.attention).textSelection(.enabled)
+                    .padding(.horizontal, Theme.s5).padding(.bottom, Theme.s2)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
-                        ForEach(Self.days(CallFolders.items(entries)), id: \.0) { day, items, recent in
+                        let sections = book.sections(entries)
+                        if !sections.folders.isEmpty {
+                            Section {
+                                ForEach(sections.folders, id: \.folder.id) { userFolder($0.folder, $0.meetings) }
+                            } header: { sectionHeader("Folders") }
+                        }
+                        ForEach(Self.days(CallFolders.items(sections.rest)), id: \.0) { day, items, recent in
                             Section {
                                 ForEach(items) { item in
                                     switch item {
@@ -71,16 +95,12 @@ struct MeetingsWindow: View {
                                     case let .folder(key, name, meetings): folder(key, name, meetings)
                                     }
                                 }
-                            } header: {
-                                Text(day).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
-                                    .padding(.horizontal, Theme.s3).padding(.top, Theme.s3).padding(.bottom, Theme.s1 + 2)
-                                    .frame(maxWidth: .infinity, alignment: .leading).background(Theme.sidebar)
-                                    .accessibilityAddTraits(.isHeader)
-                            }
+                            } header: { sectionHeader(day) }
                         }
                     }
                     .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s4)
                     .animation(Theme.gentle, value: entries)
+                    .animation(Theme.gentle, value: book)
                 }
                 // A Meeting picked from elsewhere (a notification, the first one on opening) must be on screen.
                 .onChange(of: model.selection, initial: true) { _, id in
@@ -93,7 +113,9 @@ struct MeetingsWindow: View {
             .focused($listFocused)
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                let rows = CallFolders.visible(CallFolders.items(entries), open: openFolders)
+                let sections = book.sections(entries)
+                let rows = sections.folders.flatMap { openFolders.contains(Self.openKey($0.folder)) ? $0.meetings : [] }
+                    + CallFolders.visible(CallFolders.items(sections.rest), open: openFolders)
                 guard let i = rows.firstIndex(where: { $0.id == model.selection }) else {
                     if let first = rows.first { select(first) }
                     return
@@ -111,6 +133,129 @@ struct MeetingsWindow: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.list")
+        .alert(promptTitle, isPresented: Binding { prompt != nil } set: { if !$0 { prompt = nil } }) {
+            TextField("Folder name", text: $folderName)
+            Button("Save") { savePrompt() }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Remove the folder “\(removing?.name ?? "")”?",
+                            isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }) {
+            Button("Remove Folder") { if let folder = removing { changeFolders { $0.remove(folder: folder.id) } } }
+        } message: {
+            Text("Only the grouping is removed. Its Meetings and files stay.")
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
+            .padding(.horizontal, Theme.s3).padding(.top, Theme.s3).padding(.bottom, Theme.s1 + 2)
+            .frame(maxWidth: .infinity, alignment: .leading).background(Theme.sidebar)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: Folders
+
+    private static func openKey(_ folder: FolderBook.Folder) -> String { "user:\(folder.id)" }
+
+    @ViewBuilder private func userFolder(_ folder: FolderBook.Folder, _ meetings: [MeetingEntry]) -> some View {
+        let key = Self.openKey(folder)
+        let open = openFolders.contains(key)
+        let names = book.autoNames(in: folder.id)
+        FolderRow(name: folder.name, count: meetings.count, open: open) { toggleOpen(key) }
+            .contextMenu {
+                Button("Rename Folder…") { ask(.rename(folder)) }
+                Toggle("Auto-add calls with the same name", isOn: Binding { folder.autoAdd } set: { on in
+                    changeFolders { $0.setAutoAdd(on, folder: folder.id, among: entries) }
+                })
+                if folder.autoAdd {
+                    ForEach(names, id: \.self) { name in
+                        Button("Stop auto-adding “\(name)”") {
+                            changeFolders { $0.setAutoAdd(false, name: name, folder: folder.id, among: entries) }
+                        }
+                    }
+                }
+                Divider()
+                Button("Remove Folder…") { removing = folder }
+            }
+        if open {
+            AutoAddNote(on: folder.autoAdd, names: names)
+            ForEach(meetings) { row($0, recent: false).padding(.leading, Theme.s4) }
+        }
+    }
+
+    @ViewBuilder private func folderActions(_ entry: MeetingEntry) -> some View {
+        let current = book.folder(of: entry)
+        Menu("Move to Folder") {
+            ForEach(book.sections([]).folders.map(\.folder)) { folder in
+                Toggle(folder.name, isOn: Binding { current?.id == folder.id } set: { _ in move(entry, to: folder.id) })
+            }
+            if !book.folders.isEmpty { Divider() }
+            Button("New Folder…") { ask(.new(moving: entry)) }
+            if current != nil { Button("Remove from Folder") { changeFolders { $0.takeOut(entry) } } }
+        }
+        .disabled(folderProblem != nil)
+        if let current, !CallFolders.key(entry.title).isEmpty {
+            Toggle("Auto-add “\(entry.title)” calls to “\(current.name)”",
+                   isOn: Binding { book.autoAdds(entry.title, to: current.id) } set: { on in
+                       changeFolders { $0.setAutoAdd(on, name: entry.title, folder: current.id, among: entries) }
+                   })
+        }
+    }
+
+    private func move(_ entry: MeetingEntry, to id: String) {
+        changeFolders { $0.move(entry, to: id, among: entries) }
+        openFolders.insert("user:\(id)")
+    }
+
+    private var promptTitle: String {
+        if case .rename = prompt { "Rename folder" } else { "New folder" }
+    }
+
+    private func ask(_ next: FolderPrompt) {
+        if case let .rename(folder) = next { folderName = folder.name } else { folderName = "" }
+        prompt = next
+    }
+
+    private func savePrompt() {
+        let name = folderName
+        switch prompt {
+        case let .new(entry):
+            var id: String?
+            changeFolders { book in
+                let made = try book.create(name)
+                if let entry { book.move(entry, to: made, among: entries) }
+                id = made
+            }
+            if entry != nil, let id { openFolders.insert("user:\(id)") }
+        case let .rename(folder):
+            changeFolders { try $0.rename(folder: folder.id, to: name) }
+        case nil: break
+        }
+    }
+
+    private func changeFolders(_ change: (inout FolderBook) throws -> Void) {
+        do {
+            book = try FolderFile(store: model.store).update(change)
+            folderProblem = nil
+        } catch {
+            problem = error.localizedDescription
+            loadFolders()
+        }
+    }
+
+    /// A file that can't be read shows no folders, so every Meeting is in the list.
+    private func loadFolders() {
+        do {
+            book = try FolderFile(store: model.store).load()
+            folderProblem = nil
+        } catch {
+            book = FolderBook()
+            folderProblem = error.localizedDescription
+        }
+    }
+
+    private func toggleOpen(_ key: String) {
+        withAnimation(Theme.snappy) { if openFolders.contains(key) { openFolders.remove(key) } else { openFolders.insert(key) } }
     }
 
     private func row(_ entry: MeetingEntry, recent: Bool) -> some View {
@@ -126,29 +271,17 @@ struct MeetingsWindow: View {
     /// The Meetings of one name: a header that opens and closes, and their rows with full dates.
     @ViewBuilder private func folder(_ key: String, _ name: String, _ meetings: [MeetingEntry]) -> some View {
         let open = openFolders.contains(key)
-        Button {
-            withAnimation(Theme.snappy) { if open { openFolders.remove(key) } else { openFolders.insert(key) } }
-        } label: {
-            HStack(spacing: Theme.s2) {
-                Image(systemName: open ? "folder.fill" : "folder").foregroundStyle(Theme.ink3)
-                Text(name).font(Theme.ui).foregroundStyle(Theme.ink).lineLimit(1)
-                Spacer()
-                Text("\(meetings.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
-                Image(systemName: open ? "chevron.down" : "chevron.right").font(Theme.meta).foregroundStyle(Theme.ink3)
-            }
-            .padding(.horizontal, Theme.s3).padding(.vertical, Theme.s2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(name), \(meetings.count) meetings")
-        .accessibilityValue(open ? "open" : "closed")
+        FolderRow(name: name, count: meetings.count, open: open) { toggleOpen(key) }
         if open {
             ForEach(meetings) { row($0, recent: false).padding(.leading, Theme.s4) }
         }
     }
 
     private func openFolder(of id: String?) {
-        for case let .folder(key, _, meetings) in CallFolders.items(entries) where meetings.contains(where: { $0.id == id }) {
+        if let entry = entries.first(where: { $0.id == id }), let folder = book.folder(of: entry) {
+            openFolders.insert(Self.openKey(folder))
+        }
+        for case let .folder(key, _, meetings) in CallFolders.items(book.sections(entries).rest) where meetings.contains(where: { $0.id == id }) {
             openFolders.insert(key)
         }
     }
@@ -186,7 +319,13 @@ struct MeetingsWindow: View {
                     renaming = nil
                     guard let title, title != entry.title else { return }
                     perform {
-                        try model.store.rename(entry, to: title)
+                        // A rename must not move the Meeting out of its folder.
+                        if folderProblem == nil, book.folder(of: entry) != nil { changeFolders { $0.keep([entry]) } }
+                        let id = try model.store.rename(entry, to: title)
+                        if id != entry.id {
+                            if folderProblem == nil { changeFolders { $0.meetingRenamed(from: entry.id, to: id) } }
+                            model.selection = id
+                        }
                         model.syncDrive() // the Drive copy takes the new name
                     }
                 },
@@ -209,6 +348,8 @@ struct MeetingsWindow: View {
         Button("Show in Finder") { file.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) } }.disabled(file == nil)
         Button("Show Audio in Finder") { NSWorkspace.shared.activateFileViewerSelecting(audio) }.disabled(audio.isEmpty)
         Divider()
+        folderActions(entry)
+        Divider()
         if case .needsAttention = entry.state { Button("Retry") { retry(entry) } }
         Button("Re-process") { perform { try model.reprocess(entry) } }.disabled(entry.folder == nil || audio.isEmpty || busy)
         Divider()
@@ -228,6 +369,7 @@ struct MeetingsWindow: View {
     }
 
     private func refresh() {
+        loadFolders()
         let store = model.store, folder = notesFolder
         loader.refresh(Self.inputs(model)) { store.entries(notesFolder: folder) }
     }
