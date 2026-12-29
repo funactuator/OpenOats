@@ -13,7 +13,9 @@ final class FakeSource: CaptureSource, @unchecked Sendable {
     private var _now: TimeInterval = 1000
 
     func start(_ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws { lock.withLock { self.deliver = deliver } }
-    func stop() { lock.withLock { deliver = nil } }
+    func stop() { lock.withLock { deliver = nil; _stops += 1 } }
+    private var _stops = 0
+    var stops: Int { lock.withLock { _stops } }
 
     /// `seconds` of a constant `value` on `track`, captured `at` seconds after the Recorder started.
     func send(_ track: Track, _ value: Int16, seconds: Double, at: Double) {
@@ -265,6 +267,39 @@ final class EventLog: @unchecked Sendable {
         #expect(try samples(folder.micTrackURL) == Array(repeating: 100, count: 48_000))
         #expect(try recorder.stop() == folder)
     }
+
+    @Test func oneWrongFreeSpaceAnswerStopsNothing() async throws {
+        // Two answers of 0 in a row, then a right one, again and again.
+        let asked = FreeSpace(0)
+        let recorder = try Recorder.start(store: ws.store, source: source, language: "en", flushInterval: 0.02, clock: { [source] in source.now },
+                                          freeSpace: { _ in asked.bytes += 1; return asked.bytes % 3 == 1 ? 10_000_000_000 : 0 },
+                                          onEvent: { [log] in log.add($0) })
+        try await waitFor { asked.bytes > 12 }
+        #expect(asked.bytes > 12)
+        #expect(log.events.isEmpty)
+        #expect(try recorder.folder.readStatus().state == .recording)
+        try recorder.stop()
+    }
+
+    @Test func stoppingByItselfLetsGoOfTheMic() async throws {
+        let recorder = try start(flushInterval: 0.02)
+        disk.bytes = 0
+        try await waitFor { !log.events.isEmpty }
+        #expect(source.stops == 1)
+        withExtendedLifetime(recorder) {}
+    }
+
+    @Test func aNameFoundWhileRecordingIsSavedAtOnce() async throws {
+        let recorder = try start()
+        recorder.name("Asha")
+        recorder.name("Someone Else")
+        try await waitFor { try recorder.folder.readStatus().title != nil }
+        let status = try recorder.folder.readStatus()
+        #expect(status.title == "Asha" && status.state == .recording)
+        #expect(try recorder.stop().readStatus().title == "Asha")
+    }
+
+    @Test func theMainDiskHasFreeSpace() { #expect(Recorder.freeSpace(FileManager.default.temporaryDirectory) > 0) }
 
     @Test func recoversARecordingMeetingAtTheLastFlushedSampleAndMarksItInterrupted() async throws {
         let crashed = try ws.store.create(startedAt: Workspace.start, language: "en")

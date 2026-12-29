@@ -8,12 +8,15 @@ public final class CallNamer: @unchecked Sendable {
     private let app: CallApp
     private let queue = DispatchQueue(label: "com.openoats.callname", qos: .utility)
     private let lock = NSLock()
+    private let onName: @Sendable (String) -> Void
     private var found: String?
     private var titles: Set<String> = []
     private var timer: DispatchSourceTimer?
 
-    public init(_ app: CallApp) {
+    /// `onName` gets the name once, on a background thread, as soon as it is known.
+    public init(_ app: CallApp, onName: @escaping @Sendable (String) -> Void = { _ in }) {
         self.app = app
+        self.onName = onName
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 2)
         timer.setEventHandler { [weak self] in self?.look() }
@@ -42,10 +45,13 @@ public final class CallNamer: @unchecked Sendable {
             .filter { CallApp.of($0.bundleIdentifier ?? "")?.id == app.id }
             .flatMap { Self.windowTitles($0.processIdentifier) }
         let name = CallName.of(app, titles: now)
-        lock.withLock {
+        let first = lock.withLock {
             titles.formUnion(now)
-            found = found ?? name
+            guard found == nil, let name else { return false }
+            found = name
+            return true
         }
+        if first, let name { onName(name) }
     }
 
     private static func windowTitles(_ pid: pid_t) -> [String] {

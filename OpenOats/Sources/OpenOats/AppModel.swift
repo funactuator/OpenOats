@@ -225,7 +225,7 @@ final class AppModel: ObservableObject {
     private func tie(to call: CallApp) {
         recordingCall = call
         _ = namer?.finish()
-        namer = CallNamer(call)
+        namer = CallNamer(call) { [recorder] in recorder?.name($0) }
     }
 
     private func startFailed(_ error: any Error, retrying: Bool = false) {
@@ -239,16 +239,15 @@ final class AppModel: ObservableObject {
         lowDiskSpace = nil
         recordingCall = nil
         do { try recorder.stop(droppingLast: tail) } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
-        if let namer {
-            self.namer = nil
-            name(recorder.folder, namer.finish())
-        }
+        nameFromWindow(recorder.folder)
         queueRecorded(recorder.folder)
     }
 
     /// Titles the Meeting after the Call's window, ahead of the calendar. Without a name, the titles seen are kept
     /// beside the tracks, to tell which app's window to learn.
-    private func name(_ folder: MeetingFolder, _ seen: (name: String?, titles: [String])) {
+    private func nameFromWindow(_ folder: MeetingFolder) {
+        guard let seen = namer?.finish() else { return }
+        namer = nil
         if let name = seen.name {
             _ = try? folder.updateStatus { $0.title = $0.title ?? name }
         } else if !seen.titles.isEmpty {
@@ -355,6 +354,7 @@ final class AppModel: ObservableObject {
                 startedAt = nil
                 lowDiskSpace = nil
                 recordingCall = nil
+                nameFromWindow(folder)
             }
             if tell { Notifier.post("Recording stopped", reason) }
             queueRecorded(folder)

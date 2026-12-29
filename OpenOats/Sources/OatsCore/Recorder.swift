@@ -75,6 +75,9 @@ public final class Recorder: @unchecked Sendable {
     /// A sample at or above this (-60 dBFS) is sound, not a codec's noise floor.
     static let soundPeak: UInt16 = 32
     private var warned = false
+    /// Free-space answers in a row below `warnBelow` and `stopBelow`. macOS now and then says 0 for a disk with room.
+    private var lowAnswers = 0, fullAnswers = 0
+    static let answersNeeded = 3
     private var finished = false
 
     private struct Writer {
@@ -220,16 +223,35 @@ public final class Recorder: @unchecked Sendable {
         let free = freeSpace(folder.url)
         do {
             try sync()
-            if free < Self.stopBelow {
+            fullAnswers = free < Self.stopBelow ? fullAnswers + 1 : 0
+            lowAnswers = free < Self.warnBelow ? lowAnswers + 1 : 0
+            if fullAnswers >= Self.answersNeeded {
                 try finish()
-                onEvent(.stopped(folder, reason: "Recording stopped: the disk is almost full."))
-            } else if free < Self.warnBelow, !warned {
+                stopped("Recording stopped: the disk is almost full.")
+            } else if lowAnswers >= Self.answersNeeded, !warned {
                 warned = true
                 onEvent(.lowDisk(freeBytes: free))
             }
         } catch {
             try? finish()
-            onEvent(.stopped(folder, reason: "Recording stopped: \(error.localizedDescription)"))
+            stopped("Recording stopped: \(error.localizedDescription)")
+        }
+    }
+
+    /// The recording ended by itself: lets go of the mic and the Mac's sound, then says so, so whatever starts next
+    /// finds them free. Off the recorder queue, which capture may be waiting for.
+    private func stopped(_ reason: String) {
+        DispatchQueue.global(qos: .userInitiated).async { [source, onEvent, folder] in
+            source.stop()
+            onEvent(.stopped(folder, reason: reason))
+        }
+    }
+
+    /// Titles the Meeting while it records, so the name survives a crash. A title it already has stays.
+    public func name(_ title: String) {
+        queue.async { [self] in
+            guard !finished else { return }
+            _ = try? folder.updateStatus { $0.title = $0.title ?? title }
         }
     }
 
@@ -264,10 +286,13 @@ public final class Recorder: @unchecked Sendable {
         }
     }
 
-    /// Free space for important data on the volume holding `url`.
+    /// Free space on the volume holding `url`: for important data, which counts what macOS would clear, or the plain
+    /// number when that is higher (the first one is 0 on some volumes that have room).
     public static func freeSpace(_ url: URL) -> Int64 {
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? .max
+        let fresh = URL(fileURLWithPath: url.path) // a URL keeps the answers it got before
+        let values = try? fresh.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        let answers = [values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity.map(Int64.init)]
+        return answers.compactMap(\.self).max() ?? .max
     }
 }
 
