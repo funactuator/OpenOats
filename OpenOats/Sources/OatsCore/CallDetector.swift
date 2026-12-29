@@ -39,12 +39,18 @@ public struct CallApp: Sendable, Hashable, Identifiable {
         CallApp("Vivaldi", "com.vivaldi.Vivaldi"),
         CallApp("Opera", "com.operasoftware.Opera"),
         CallApp("Chromium", "org.chromium.Chromium"),
+        CallApp("Comet", "ai.perplexity.comet"),
         CallApp("Safari", "com.apple.Safari", "com.apple.WebKit"),
     ]
 
     /// Browsers that show macOS when a page holds a live (WebRTC) connection. In these, the mic alone isn't a Call:
-    /// a dictation page uses it too, without a connection. Only apps checked on a real Mac belong here.
-    public static let showsConnections: Set<String> = ["com.google.Chrome"]
+    /// a dictation page uses it too, without a connection. These all run Chromium's WebRTC code, which does it (checked
+    /// on a real Mac with Chrome). Safari and Firefox don't say, so there the mic still counts on its own.
+    public static let showsConnections: Set<String> = [
+        "com.google.Chrome", "company.thebrowser.Browser", "company.thebrowser.dia", "com.brave.Browser",
+        "com.microsoft.edgemac", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium",
+        "ai.perplexity.comet",
+    ]
 
     /// The Call app a process belongs to: its bundle ID, or a dotted child of it, ignoring case.
     public static func of(_ bundleID: String) -> CallApp? {
