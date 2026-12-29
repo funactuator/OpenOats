@@ -30,6 +30,8 @@ final class AppModel: ObservableObject {
     /// The Call a recording was started for; the recording stops when that Call ends.
     private var recordingCall: CallApp?
     private var hangWatchdog: HangWatchdog?
+    /// Reads who the Call being recorded is with.
+    private var namer: CallNamer?
     private lazy var callWatcher: CallWatcher = CallWatcher { event in Task { @MainActor in AppModel.shared.handle(event) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }
     private var child: Process?
@@ -60,6 +62,10 @@ final class AppModel: ObservableObject {
         watchCalls()
         watchSleep()
         watchForHangs()
+        // Naming recordings after the call needs Accessibility; macOS asks until it is given.
+        if settings.load().askToRecordCalls, ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" {
+            CallNamer.allowed(prompt: true)
+        }
         Usage.send("app_launched")
     }
 
@@ -125,7 +131,10 @@ final class AppModel: ObservableObject {
     func record(_ call: CallApp) {
         guard calls.contains(call), recorder == nil else { return }
         start()
-        if recorder != nil { recordingCall = call }
+        guard recorder != nil else { return }
+        recordingCall = call
+        _ = namer?.finish()
+        namer = CallNamer(call)
     }
 
     /// "Don't Ask for <app>": its Calls are left alone until Settings asks again.
@@ -171,6 +180,7 @@ final class AppModel: ObservableObject {
             recorder = try Recorder.start(store: store, source: source, language: settings.load().meetingLanguage,
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
             startedAt = Date()
+            namer = calls.last.map(CallNamer.init)
             CallPrompt.withdraw(calls)
         } catch {
             Notifier.post("Couldn't start recording", error.localizedDescription)
@@ -184,7 +194,21 @@ final class AppModel: ObservableObject {
         lowDiskSpace = nil
         recordingCall = nil
         do { try recorder.stop(droppingLast: tail) } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
+        if let namer {
+            self.namer = nil
+            name(recorder.folder, namer.finish())
+        }
         queueRecorded(recorder.folder)
+    }
+
+    /// Titles the Meeting after the Call's window, ahead of the calendar. Without a name, the titles seen are kept
+    /// beside the tracks, to tell which app's window to learn.
+    private func name(_ folder: MeetingFolder, _ seen: (name: String?, titles: [String])) {
+        if let name = seen.name {
+            _ = try? folder.updateStatus { $0.title = $0.title ?? name }
+        } else if !seen.titles.isEmpty {
+            try? seen.titles.joined(separator: "\n").write(to: folder.url.appendingPathComponent("windows.txt"), atomically: true, encoding: .utf8)
+        }
     }
 
     /// Names a just-recorded Meeting from the calendar, then queues it, so its Meeting file is written with that title.

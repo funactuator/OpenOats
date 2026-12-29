@@ -1,0 +1,77 @@
+import Foundation
+
+/// Who or what a Call is with, read from the titles of the Call app's windows. A title that isn't clearly a call
+/// window's gives no name: the calendar or the notes name the Meeting then, which beats a wrong name.
+public enum CallName {
+    /// The one name the titles agree on, or nil when there is none or they disagree. `user` is the user's own name,
+    /// which names nothing ("<user>'s Zoom Meeting").
+    public static func of(_ app: CallApp, titles: [String], user: String = NSFullUserName()) -> String? {
+        let names = Set(titles.compactMap { name(in: clean($0), app: app) }.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !isOwn($0, user: user) })
+        return names.count == 1 ? names.first : nil
+    }
+
+    private static let browsers: Set<String> = [
+        "com.google.Chrome", "company.thebrowser.Browser", "company.thebrowser.dia", "com.brave.Browser",
+        "com.microsoft.edgemac", "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+        "org.chromium.Chromium", "com.apple.Safari",
+    ]
+
+    private static func name(in title: String, app: CallApp) -> String? {
+        switch app.name {
+        case "WhatsApp": first(/(.+) [-–—] WhatsApp (?:voice |video |group )*call/, title)
+        case "Zoom": zoom(title)
+        case "Microsoft Teams": teams(title)
+        case "Webex": first(/(.+?) [-–—] Webex/, title)
+        case "Slack": slack(title)
+        case "FaceTime": title.hasPrefix("FaceTime") ? first(/FaceTime with (.+)/, title) : title
+        default: browsers.contains(app.id) ? browser(title) : nil
+        }
+    }
+
+    private static func zoom(_ title: String) -> String? {
+        guard let topic = first(/(.+?) [-–—] Zoom/, title), !["Zoom", "Zoom Meeting", "Zoom Webinar"].contains(topic),
+              !topic.contains("Personal Meeting Room") else { return nil }
+        return topic
+    }
+
+    /// `Subject | Microsoft Teams` or `Name | Microsoft Teams`. The app's own tabs carry a tab word in front.
+    private static func teams(_ title: String) -> String? {
+        guard var name = first(/(.+?) \| Microsoft Teams(?: \(work or school\))?/, title) else { return nil }
+        let tabs = ["Activity", "Calendar", "Chat", "Teams", "Files", "Assignments", "Settings", "Calls", "People", "Notifications", "OneDrive", "Apps"]
+        if tabs.contains(where: { name == $0 || name.hasPrefix($0 + " |") }) { return nil }
+        name = name.replacing(/^Meeting (?:compact view \| )?(?:with )?/, with: "")
+        name = name.replacing(/\ \|\ .*/, with: "")
+        return name == "Meeting" ? nil : name
+    }
+
+    /// Only a huddle's own window; the main Slack window shows whatever channel is open.
+    private static func slack(_ title: String) -> String? {
+        first(/Huddle(?: in| with|:| [-–—]) (.+?)(?: [-–—] .*)?/, title) ?? first(/(.+?) [-–—] Huddle(?: [-–—] .*)?/, title)
+    }
+
+    /// The front tab of a browser window: Google Meet, or Teams or Zoom on the web.
+    private static func browser(_ title: String) -> String? {
+        let page = title.replacing(/\ [-–—]\ (?:Google Chrome|Brave|Microsoft\u{200B}? Edge|Mozilla Firefox|Vivaldi|Opera|Chromium|Arc|Audio playing|Camera and microphone recording|Camera recording|Microphone recording)\b.*/, with: "")
+        if let meeting = first(/Meet [-–—] (.+)/, page) {
+            return meeting.wholeMatch(of: /[a-z]{3}-[a-z]{4}-[a-z]{3}/) == nil ? meeting : nil
+        }
+        return teams(page) ?? zoom(page)
+    }
+
+    private static func first(_ pattern: Regex<(Substring, Substring)>, _ title: String) -> String? {
+        title.wholeMatch(of: pattern).map { String($0.1) }
+    }
+
+    /// Drops the invisible direction marks WhatsApp puts in its titles, and an unread count like `(3) `.
+    private static func clean(_ title: String) -> String {
+        String(String.UnicodeScalarView(title.unicodeScalars.filter { $0.properties.generalCategory != .format }))
+            .replacing(/^\(\d+\)\ /, with: "")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func isOwn(_ name: String, user: String) -> Bool {
+        !user.isEmpty && (name.caseInsensitiveCompare(user) == .orderedSame
+            || name.localizedCaseInsensitiveContains(user + "'s") || name.localizedCaseInsensitiveContains(user + "’s"))
+    }
+}
