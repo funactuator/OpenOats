@@ -141,6 +141,13 @@ import Testing
         #expect(run([music], sound: { $0 }, from: 32, to: 100).map(\.0) == [50])
     }
 
+    @Test mutating func soundAloneDoesNotKeepAStoppedCallForEver() {
+        _ = run([Self.client("us.zoom.xos")], from: 0, to: 30)
+        let video = Self.client("us.zoom.xos", input: false)
+        #expect(run([video], declined: [zoom], from: 32, to: 1800).map(\.1) == [.ended(zoom, micFree: 600)])
+        #expect(run([Self.client("us.zoom.xos")], from: 1802, to: 1810).map(\.1) == [.started(zoom)])
+    }
+
     @Test mutating func twoAppsAreTwoCalls() {
         let events = run([Self.client("us.zoom.xos"), Self.client("com.apple.avconferenced")], from: 0, to: 6)
         #expect(events.map(\.1) == [.started(CallApp.named("com.apple.FaceTime")!), .started(zoom)])

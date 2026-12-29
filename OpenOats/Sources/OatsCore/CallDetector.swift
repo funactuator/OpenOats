@@ -128,7 +128,9 @@ public struct CallDetector: Sendable {
             let playing = played[app].map { now.timeIntervalSince($0) < endAfter } ?? false
             let heard = soundAt.map { now.timeIntervalSince($0) < quietAfter } ?? false
             if declined.contains(app) {
-                guard now.timeIntervalSince(max(lastInput, played[app] ?? lastInput)) >= declinedEndAfter else { continue }
+                // Sound alone can't hold it for ever: a video left playing would hide the app's next Calls.
+                guard micFree >= maxWithoutMic
+                        || now.timeIntervalSince(max(lastInput, played[app] ?? lastInput)) >= declinedEndAfter else { continue }
             } else {
                 guard micFree >= (playing && heard ? maxWithoutMic : endAfter) else { continue }
             }
