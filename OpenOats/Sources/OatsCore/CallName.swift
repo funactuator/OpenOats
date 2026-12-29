@@ -15,6 +15,9 @@ public enum CallName {
         "com.google.Chrome", "company.thebrowser.Browser", "company.thebrowser.dia", "com.brave.Browser",
         "com.microsoft.edgemac", "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
         "org.chromium.Chromium", "com.apple.Safari", "ai.perplexity.comet",
+        "app.zen-browser.zen", "com.kagi.kagimacOS", "com.duckduckgo.macos.browser", "net.imput.helium",
+        "com.browseros.BrowserOS", "com.sigmaos.sigmaos.macos", "net.waterfox.waterfox", "org.mozilla.librewolf",
+        "com.apple.SafariTechnologyPreview",
     ]
 
     private static func name(in title: String, app: CallApp) -> String? {
