@@ -73,6 +73,7 @@ public final class Recorder: @unchecked Sendable {
     /// When each track last held anything but zeros; the start of the recording until it does.
     private let nonzeroAt = OSAllocatedUnfairLock(initialState: [Track: Date]())
     private let began = Date()
+    private let writtenAt = OSAllocatedUnfairLock(initialState: Date())
     /// Samples of the System track up to the end of its last sound.
     private var systemSoundEnd = 0
     /// A sample at or above this (-60 dBFS) is sound, not a codec's noise floor.
@@ -153,6 +154,9 @@ public final class Recorder: @unchecked Sendable {
     /// When the Mac last played something, for telling a Call that only let go of the mic from one that is over.
     public var systemSoundAt: Date { systemSound.withLock { $0 } }
 
+    /// Seconds since audio last arrived and was written, whichever track.
+    public var idle: TimeInterval { Date().timeIntervalSince(writtenAt.withLock { $0 }) }
+
     /// How long each track has held only exact zeros, or nothing at all, in seconds.
     public var silence: [Track: TimeInterval] {
         let last = nonzeroAt.withLock { $0 }
@@ -225,7 +229,7 @@ public final class Recorder: @unchecked Sendable {
         let level = min(1, (squares / Float(max(1, chunk.samples.count))).squareRoot() / 32768 * 25)
         trackLevels.withLock { $0[chunk.track] = level }
         // A failed write keeps its samples pending; the next flush retries it and stops the recording if it fails again.
-        try? write()
+        if (try? write()) != nil { writtenAt.withLock { $0 = Date() } }
     }
 
     private func flush() {

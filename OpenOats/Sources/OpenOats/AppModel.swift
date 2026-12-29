@@ -16,8 +16,11 @@ final class AppModel: ObservableObject {
     let store = ProcessInfo.processInfo.environment["OATS_MEETINGS_DIR"].map { MeetingStore(root: URL(fileURLWithPath: $0)) }
         ?? MeetingStore()
     let settings = SettingsStore()
+    /// `OATS_FAKE_CAPTURE=1` (UI smoke suite). Never in the real app, where it would lose Calls.
+    private static let fakeCapture = Bundle.main.bundleIdentifier != "com.openoats.app"
+        && ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] == "1"
     @Published private(set) var recorder: Recorder? {
-        didSet { running.withLock { [recorder] in $0 = recorder } }
+        didSet { running.withLock { [recorder] in $0.recorder = recorder } }
     }
     @Published private(set) var startedAt: Date?
     @Published private(set) var queue: [QueuedMeeting] = []
@@ -31,15 +34,31 @@ final class AppModel: ObservableObject {
     /// Calls in progress, oldest first, without ignored apps.
     @Published private(set) var calls: [CallApp] = []
     /// The Call a recording was started for; the recording stops when that Call ends.
-    private var recordingCall: CallApp?
+    private var recordingCall: CallApp? {
+        didSet { running.withLock { [recordingCall] in $0.call = recordingCall } }
+    }
     private var rule = RecordingRule()
     private var silenceAlarm = SilenceAlarm()
     private var hangWatchdog: HangWatchdog?
     /// Reads who the Call being recorded is with.
     private var namer: CallNamer?
-    /// The running recorder, for threads that must not wait for the main one.
-    private let running = OSAllocatedUnfairLock<Recorder?>(initialState: nil)
-    private lazy var callWatcher: CallWatcher = CallWatcher(soundAt: { [running] in running.withLock { $0 }?.systemSoundAt }) { events in Task { @MainActor in AppModel.shared.look(events) } }
+    /// The recording in progress, for threads that must not wait for the main one.
+    private struct Running {
+        var recorder: Recorder?
+        var call: CallApp?
+        /// Calls that ended and that the main thread hasn't dealt with yet.
+        var ended: Set<CallApp> = []
+        /// A frozen app that still records well is left alone until its Call is over.
+        var worthKeeping: Bool { recorder.map { $0.idle < 15 && !(call.map(ended.contains) ?? false) } ?? false }
+    }
+    private let running = OSAllocatedUnfairLock(initialState: Running())
+    /// An `oats keep-open` child is there.
+    private let kept = OSAllocatedUnfairLock(initialState: false)
+    private var keeperPipe: Pipe?
+    private var keeperStarts = 0
+    private lazy var callWatcher: CallWatcher = CallWatcher(soundAt: { [running] in running.withLock { $0.recorder }?.systemSoundAt }) { [running] events in
+        for case let .ended(call, _) in events { running.withLock { _ = $0.ended.insert(call) } }
+        Task { @MainActor in AppModel.shared.look(events) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }
     private var child: Process?
     private var quitting = false
@@ -71,20 +90,43 @@ final class AppModel: ObservableObject {
         syncDrive()
         watchCalls()
         watchSleep()
+        keepOpen()
         watchForHangs()
         // Naming recordings after the call needs Accessibility; macOS asks until it is given.
-        if settings.load().askToRecordCalls, ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" {
+        if settings.load().askToRecordCalls, !Self.fakeCapture {
             CallNamer.allowed(prompt: true)
         }
         Usage.send("app_launched")
     }
 
-    /// A frozen app misses Calls, so it starts itself again. A recording in progress is picked up as an
-    /// interrupted Meeting on launch, and a Call that is still on starts a new one.
+    /// See `KeepOpen`. Only for the real app: a test copy must not come back by itself.
+    private func keepOpen() {
+        let app = Bundle.main.bundlePath
+        guard Bundle.main.bundleIdentifier == "com.openoats.app", app.hasSuffix(".app"),
+              !Self.fakeCapture, keeperStarts < 5 else { return }
+        keeperStarts += 1
+        let process = Self.oatsChild("keep-open", app, "\(KeepOpen.count(in: CommandLine.arguments))"), pipe = Pipe()
+        process.standardInput = pipe
+        process.qualityOfService = .utility
+        process.terminationHandler = { [kept] _ in
+            kept.withLock { $0 = false }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                if !AppModel.shared.quitting { AppModel.shared.keepOpen() }
+            }
+        }
+        guard (try? process.run()) != nil else { return }
+        kept.withLock { $0 = process.isRunning }
+        keeperPipe = pipe
+    }
+
+    /// A frozen app misses Calls, so it starts itself again, but not while it records well: that needs no screen.
+    /// What it recorded is picked up as an interrupted Meeting on launch, and a Call that is still on starts a new one.
     private func watchForHangs() {
         let app = Bundle.main.bundlePath
         guard app.hasSuffix(".app") else { return }
-        hangWatchdog = HangWatchdog {
+        hangWatchdog = HangWatchdog(mayAct: { [running] in !running.withLock { $0 }.worthKeeping }) { [kept] in
+            if kept.withLock({ $0 }) { _exit(1) } // `oats keep-open` opens it again
             let relaunch = Process()
             relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
             relaunch.arguments = ["-c", "sleep 2; /usr/bin/open -g \"$0\"", app]
@@ -121,7 +163,7 @@ final class AppModel: ObservableObject {
         quietUntil = 0
         guard stoppedForSleep else { return }
         stoppedForSleep = false
-        guard settings.load().askToRecordCalls, ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }
+        guard settings.load().askToRecordCalls, !Self.fakeCapture else { return }
         callWatcher.stop()
         CallPrompt.withdraw(calls)
         calls = []
@@ -131,7 +173,7 @@ final class AppModel: ObservableObject {
 
     /// Meeting detection follows its setting. Off in the UI smoke suite, whose fake capture has no Calls.
     func watchCalls() {
-        if settings.load().askToRecordCalls, ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" {
+        if settings.load().askToRecordCalls, !Self.fakeCapture {
             callWatcher.start()
         } else {
             callWatcher.stop()
@@ -157,7 +199,10 @@ final class AppModel: ObservableObject {
 
     /// About every second: what changed, then the rule.
     private func look(_ events: [CallEvent]) {
-        events.forEach(handle)
+        for event in events {
+            handle(event)
+            if case let .ended(call, _) = event { running.withLock { _ = $0.ended.remove(call) } }
+        }
         if let recorder, recordingCall != nil { warnAboutSilence(recorder) }
         // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
         guard recorder == nil, settings.consentAcknowledged, uptime >= quietUntil,
@@ -220,7 +265,7 @@ final class AppModel: ObservableObject {
     private func begin(_ call: CallApp?) -> (any Error)? {
         do {
             // `OATS_FAKE_CAPTURE=1` (UI smoke suite): a test tone instead of the mic and system audio.
-            let source: any CaptureSource = ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] == "1" ? ToneSource()
+            let source: any CaptureSource = Self.fakeCapture ? ToneSource()
                 : LiveCapture { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
             recorder = try Recorder.start(store: store, source: source, language: settings.load().meetingLanguage,
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
@@ -471,6 +516,7 @@ final class AppModel: ObservableObject {
     /// On quit; the Meeting stays `processing` and resumes on next launch.
     func stopProcessingChild() {
         quitting = true
+        try? keeperPipe?.fileHandleForWriting.write(contentsOf: KeepOpen.quitMessage)
         child?.terminate()
     }
 

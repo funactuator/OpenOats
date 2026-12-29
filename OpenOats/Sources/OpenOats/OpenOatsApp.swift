@@ -94,9 +94,16 @@ extension MenuBarLabel {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    private let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+
     /// Before any `openoats://start`: recovery must not close a Meeting that is being recorded.
     @MainActor func applicationWillFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN) // writing keys to a Processing child that already exited
+        // `kill` and `pkill` quit the app like its menu does, so the recording closes and the app stays closed. A handler
+        // that does nothing, not SIG_IGN: children would inherit that.
+        signal(SIGTERM) { _ in }
+        terminate.setEventHandler { NSApp.terminate(nil) }
+        terminate.resume()
         if Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().delegate = self
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }

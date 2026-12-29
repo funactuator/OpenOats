@@ -4,9 +4,11 @@ import Testing
 import os
 
 @Suite struct HangWatchdogTests {
-    private func hangs(blockFor seconds: TimeInterval) async throws -> Int {
+    private func hangs(blockFor seconds: TimeInterval, allowedAfter: TimeInterval = 0) async throws -> Int {
         let watched = DispatchQueue(label: "watched"), count = OSAllocatedUnfairLock(initialState: 0)
-        let watchdog = HangWatchdog(watching: watched, interval: 0.05, limit: 6) { count.withLock { $0 += 1 } }
+        let start = Date()
+        let watchdog = HangWatchdog(watching: watched, interval: 0.05, limit: 6,
+                                    mayAct: { Date().timeIntervalSince(start) >= allowedAfter }) { count.withLock { $0 += 1 } }
         if seconds > 0 { watched.async { Thread.sleep(forTimeInterval: seconds) } }
         watchdog.start()
         try await Task.sleep(for: .seconds(1.2))
@@ -20,5 +22,14 @@ import os
 
     @Test func staysQuietWhileTheQueueAnswers() async throws {
         #expect(try await hangs(blockFor: 0) == 0)
+    }
+
+    @Test func leavesARecordingAppAloneUntilItsCallIsOver() async throws {
+        #expect(try await hangs(blockFor: 2, allowedAfter: 60) == 0)
+        #expect(try await hangs(blockFor: 2, allowedAfter: 0.7) == 1)
+    }
+
+    @Test func anAnswerWhileItWaitsClearsTheHang() async throws {
+        #expect(try await hangs(blockFor: 0.6, allowedAfter: 0.9) == 0)
     }
 }

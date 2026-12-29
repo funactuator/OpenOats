@@ -22,6 +22,11 @@ struct PassedSecrets: SecretStore {
     func setSecret(_ value: String?, _ account: String) {}
 }
 
+// First: it outlives the app and needs none of the settings below.
+if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "keep-open" {
+    keepOpenCommand(app: CommandLine.arguments[2], count: Int(CommandLine.arguments[3]) ?? 0)
+}
+
 let appChild = ProcessInfo.processInfo.environment["OATS_APP_CHILD"] == "1"
 let parentExit = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .global())
 if appChild {
