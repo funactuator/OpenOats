@@ -54,7 +54,7 @@ public final class Recorder: @unchecked Sendable {
     public static let warnBelow: Int64 = 500_000_000
     public static let stopBelow: Int64 = 200_000_000
     /// Timestamp jitter tolerated before writing silence (gap) or dropping overlap: 100 ms.
-    static let slack = 1_600
+    static let slack = Int(TrackAudio.sampleRate / 10)
 
     public let folder: MeetingFolder
     private let source: any CaptureSource

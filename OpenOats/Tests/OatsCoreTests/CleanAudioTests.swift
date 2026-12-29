@@ -18,6 +18,8 @@ private final class Failing: EchoCanceller {
 }
 
 private let second = Int(TrackAudio.sampleRate)
+/// A second of `TrackAudio.samples`, which come at the model rate.
+private let heard = Int(TrackAudio.modelRate)
 
 /// Noise in syllable-like bursts.
 private func voice(_ seconds: Int, level: Float, seed: UInt64) -> [Float] {
@@ -61,7 +63,7 @@ private func meeting() throws -> (folder: MeetingFolder, mic: URL, system: URL) 
         let before = try Data(contentsOf: m.mic)
         let clean = try CleanAudio.make(mic: m.mic, system: m.system, canceller: KnownEcho())
         let input = try TrackAudio.samples(of: m.mic), output = try TrackAudio.samples(of: clean)
-        let echo = second..<3 * second, own = 6 * second..<8 * second
+        let echo = heard..<3 * heard, own = 6 * heard..<8 * heard
         #expect(decibels(output[echo]) < decibels(input[echo]) - 15)
         #expect(decibels(output[own]) > decibels(input[own]) + 10)
         #expect(output.allSatisfy { abs($0) <= 1 })
@@ -82,7 +84,7 @@ private func meeting() throws -> (folder: MeetingFolder, mic: URL, system: URL) 
         let m = try meeting()
         let clean = try CleanAudio.make(mic: m.mic, system: m.system, canceller: LocalVQE(files: LocalVQE.Files.installed!))
         let input = try TrackAudio.samples(of: m.mic), output = try TrackAudio.samples(of: clean)
-        #expect(decibels(output[second..<3 * second]) < decibels(input[second..<3 * second]) - 15)
+        #expect(decibels(output[heard..<3 * heard]) < decibels(input[heard..<3 * heard]) - 15)
     }
 
     /// For measuring on a copy of a Meeting's tracks: `OATS_CLEAN_DIR=<folder with mic.m4a and system.m4a>`.

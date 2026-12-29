@@ -7,7 +7,7 @@ extension Workspace {
     func track(_ name: String = "mic", seconds: Double, silentAt: [Double] = []) throws -> URL {
         var data = pcm(seconds: seconds)
         for t in silentAt {
-            let range = Int(t * 16_000) * 2..<Int((t + 0.1) * 16_000) * 2
+            let range = Int(t * 48_000) * 2..<Int((t + 0.1) * 48_000) * 2
             data.replaceSubrange(range, with: Data(count: range.count))
         }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

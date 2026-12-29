@@ -2,7 +2,7 @@
 import OatsCore
 import os
 
-/// Converts capture buffers to 16 kHz mono and stamps each chunk with the host time of its first sample.
+/// Converts capture buffers to Track-rate mono and stamps each chunk with the host time of its first sample.
 final class Resampler: @unchecked Sendable {
     private static let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: TrackAudio.sampleRate, channels: 1, interleaved: false)!
     private let track: Track

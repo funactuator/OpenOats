@@ -102,8 +102,8 @@ extension TrackAudio {
     /// Each cut lands on the quietest 10 ms in the chunk's last 5 s (or last tenth for short chunks) so words aren't split.
     public static func compressedChunks(of url: URL, maxSeconds: TimeInterval, in directory: URL, flac: Bool = false) throws -> [AudioChunk] {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let limit = Int(maxSeconds * sampleRate)
-        let window = min(Int(5 * sampleRate), limit / 10)
+        let limit = Int(maxSeconds * modelRate)
+        let window = min(Int(5 * modelRate), limit / 10)
         var chunks: [AudioChunk] = []
         var file: AVAudioFile?
         var written = 0, consumed = 0
@@ -112,15 +112,15 @@ extension TrackAudio {
         func write(_ count: Int) throws {
             guard count > 0 else { return }
             if file == nil {
-                let chunk = AudioChunk(url: directory.appendingPathComponent("chunk-\(chunks.count).\(flac ? "flac" : "m4a")"), offset: Double(consumed) / sampleRate)
+                let chunk = AudioChunk(url: directory.appendingPathComponent("chunk-\(chunks.count).\(flac ? "flac" : "m4a")"), offset: Double(consumed) / modelRate)
                 chunks.append(chunk)
                 let encoding: [String: Any] = flac
                     ? [AVFormatIDKey: kAudioFormatFLAC, AVEncoderBitDepthHintKey: 16]
                     : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVEncoderBitRateKey: 32_000]
-                file = try AVAudioFile(forWriting: chunk.url, settings: encoding.merging([AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1]) { a, _ in a },
+                file = try AVAudioFile(forWriting: chunk.url, settings: encoding.merging([AVSampleRateKey: modelRate, AVNumberOfChannelsKey: 1]) { a, _ in a },
                                        commonFormat: .pcmFormatFloat32, interleaved: false)
             }
-            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
+            let buffer = AVAudioPCMBuffer(pcmFormat: modelFormat, frameCapacity: AVAudioFrameCount(count))!
             buffer.frameLength = AVAudioFrameCount(count)
             pending.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: count) }
             try file!.write(from: buffer)
@@ -129,7 +129,7 @@ extension TrackAudio {
             consumed += count
         }
 
-        try forEachChunk(of: url) { buffer in
+        try forEachChunk(of: url, as: modelFormat) { buffer in
             pending.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
             while written + pending.count > limit {
                 try write(quietestCut(pending, from: limit - written - window, to: limit - written))

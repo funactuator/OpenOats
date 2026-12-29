@@ -61,13 +61,13 @@ import Testing
 
         #expect(state(folder) == "recording")
         let bytes = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("mic.pcm").path)[.size] as! Int
-        let lost = recorded - Double(bytes / 2) / 16_000
+        let lost = recorded - Double(bytes / 2) / 48_000
         print("audio lost on kill -9 mid-recording: \(String(format: "%.2f", lost)) s")
         #expect(lost <= 5)
 
         let file = try recover()
         #expect(file.contains("\ninterrupted: true\n"))
-        #expect(file.contains("**You:** Mic track lasted \(String(format: "%.2f", Double(bytes / 2) / 16_000)) s"))
+        #expect(file.contains("**You:** Mic track lasted \(String(format: "%.2f", Double(bytes / 2) / 48_000)) s"))
         #expect(file.contains("**Them:** System audio, "))
         #expect(state(folder) == "done")
     }

@@ -5,9 +5,11 @@ import AVFoundation
 /// leave it alone, and Delete removes it with the folder.
 public enum CleanAudio {
     public static let fileName = "mic-clean-2.m4a"
-    private static let block = 320 // 20 ms, for levels
+    private static let block = 320 // 20 ms at `modelRate`, for levels
     private static let peakLimit: Float = 0.89
     private static let rate = Int(TrackAudio.sampleRate)
+    /// Samples at the Track rate for each one the canceller sees.
+    private static let ratio = Int(TrackAudio.sampleRate / TrackAudio.modelRate)
 
     /// The Mic and System `.m4a` among a Meeting's tracks, when both are there.
     public static func pair(in files: [URL]) -> (mic: URL, system: URL)? {
@@ -41,7 +43,7 @@ public enum CleanAudio {
 
     static func levels(mic: URL, system: URL) throws -> Levels {
         var far: [Bool] = [], micPower: [Float] = [], systemPower: [Float] = []
-        let micReader = try Reader(mic), systemReader = try Reader(system)
+        let micReader = try Reader(mic, TrackAudio.modelFormat), systemReader = try Reader(system, TrackAudio.modelFormat)
         var m = [Float](repeating: 0, count: block), s = m
         while try micReader.read(into: &m) > 0 {
             _ = try systemReader.read(into: &s)
@@ -59,44 +61,62 @@ public enum CleanAudio {
         return Levels(farNear: farNear, own: own, gain: own.map { min(24, max(0, target - $0)) } ?? 0)
     }
 
+    /// The canceller's output for the whole Meeting, at `modelRate`, lined up with the Mic.
+    private static func cancel(mic: URL, system: URL, to destination: URL, canceller: some EchoCanceller) throws {
+        let file = try AVAudioFile(forWriting: destination, settings: TrackAudio.modelFormat.settings,
+                                   commonFormat: .pcmFormatFloat32, interleaved: false)
+        let hop = LocalVQE.hop
+        let micReader = try Reader(mic, TrackAudio.modelFormat), systemReader = try Reader(system, TrackAudio.modelFormat)
+        var m = [Float](repeating: 0, count: hop), s = m, out = m
+        let buffer = AVAudioPCMBuffer(pcmFormat: TrackAudio.modelFormat, frameCapacity: AVAudioFrameCount(hop))!
+        var remaining = 0, started = false
+        while true {
+            let count = try micReader.read(into: &m)
+            _ = try systemReader.read(into: &s)
+            remaining += count
+            try canceller.process(mic: m, reference: s, out: &out)
+            // The canceller is one hop late, so its first output is dropped.
+            if !started { started = true; if remaining == 0 { break }; continue }
+            let n = min(hop, remaining)
+            if n == 0 { break }
+            buffer.frameLength = AVAudioFrameCount(n)
+            for i in 0..<n { buffer.floatChannelData![0][i] = out[i] }
+            try file.write(from: buffer)
+            remaining -= n
+        }
+    }
+
     private static func write(mic: URL, system: URL, to destination: URL, canceller: some EchoCanceller) throws {
         let levels = try levels(mic: mic, system: system)
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: TrackAudio.sampleRate,
-            AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000,
-        ]
-        let file = try AVAudioFile(forWriting: destination, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-        let hop = LocalVQE.hop
-        let micReader = try Reader(mic), systemReader = try Reader(system)
-        var m = [Float](repeating: 0, count: hop), s = m, out = m
-        // The canceller cuts into the user's voice, so it is only heard while the far side talks. `held` is the
-        // mic block that matches its output (one hop late); `mix` is how much of the canceller is in use.
-        var held = m, mix: Float = 1
+        let cancelled = destination.deletingLastPathComponent().appendingPathComponent("echo-cancelled.partial.caf")
+        defer { try? FileManager.default.removeItem(at: cancelled) }
+        try cancel(mic: mic, system: system, to: cancelled, canceller: canceller)
+
+        let file = try AVAudioFile(forWriting: destination, settings: TrackAudio.playbackSettings,
+                                   commonFormat: .pcmFormatFloat32, interleaved: false)
+        let hop = LocalVQE.hop * ratio
+        let micReader = try Reader(mic, TrackAudio.format), cleanReader = try Reader(cancelled, TrackAudio.format)
+        var m = [Float](repeating: 0, count: hop), out = m
+        // The canceller cuts into the user's voice and works at a lower rate, so it is only heard while the far side
+        // talks; the rest is the Mic as recorded. `mix` is how much of the canceller is in use.
+        var mix: Float = 1
         let buffer = AVAudioPCMBuffer(pcmFormat: TrackAudio.format, frameCapacity: AVAudioFrameCount(hop))!
         let boost = pow(10, levels.gain / 20)
         // Boost speech only: quiet output and leftover echo (well under the user's own level) stay as they are.
         let speech = decibels(-55)
         let overFar = decibels(max(-38, levels.own ?? -30))
-        var gain: Float = 1, hold = 0, remaining = 0, position = 0, started = false
+        var gain: Float = 1, hold = 0, position = 0
         while true {
-            try autoreleasepool {
-                let count = try micReader.read(into: &m)
-                _ = try systemReader.read(into: &s)
-                remaining += count
-                try canceller.process(mic: m, reference: s, out: &out)
-            }
-            // The canceller is one hop late, so its first output is dropped.
-            if !started { started = true; held = m; if remaining == 0 { break }; continue }
-            let n = min(hop, remaining)
+            let n = try micReader.read(into: &m)
+            _ = try cleanReader.read(into: &out)
             if n == 0 { break }
-            let far = levels.farNear.isEmpty ? false : levels.farNear[min(levels.farNear.count - 1, position / block)]
+            let far = levels.farNear.isEmpty ? false : levels.farNear[min(levels.farNear.count - 1, position / (block * ratio))]
             let wanted: Float = far ? 1 : 0
             for i in 0..<hop {
                 let w = mix + (wanted - mix) * Float(i + 1) / Float(hop)
-                out[i] = out[i] * w + held[i] * (1 - w)
+                out[i] = out[i] * w + m[i] * (1 - w)
             }
             mix = wanted
-            held = m
             let power = meanSquare(out)
             // While the far side talks there is no hold and the boost drops fast, so leftover echo isn't raised.
             if power > (far ? overFar : speech) { hold = rate / 5 / hop } else { hold = far ? 0 : hold - 1 }
@@ -111,7 +131,6 @@ public enum CleanAudio {
             gain = next
             buffer.frameLength = AVAudioFrameCount(n)
             try file.write(from: buffer)
-            remaining -= n
             position += n
         }
     }
@@ -128,31 +147,63 @@ public enum CleanAudio {
         return 10 * log10(loud.reduce(0, +) / Float(loud.count))
     }
 
-    /// Reads a 16 kHz mono track in fixed-size pieces, padded with silence at the end.
+    /// Reads a track in fixed-size pieces at the asked rate, padded with silence at the end.
     private final class Reader {
         private let file: AVAudioFile
-        private let buffer: AVAudioPCMBuffer
+        private let converter: AVAudioConverter
+        private let input: AVAudioPCMBuffer
+        private let output: AVAudioPCMBuffer
+        private var used = 0
+        private var ended = false
 
-        init(_ url: URL) throws {
+        init(_ url: URL, _ format: AVAudioFormat) throws {
             file = try AVAudioFile(forReading: url)
-            guard file.processingFormat.sampleRate == TrackAudio.sampleRate, file.processingFormat.channelCount == 1 else {
+            guard file.processingFormat.channelCount == 1,
+                  let converter = AVAudioConverter(from: file.processingFormat, to: format) else {
                 throw ProcessingError.unreadableAudio(url.lastPathComponent)
             }
-            buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096)!
+            self.converter = converter
+            input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096)!
+            output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
         }
 
         /// The number of samples that came from the file.
         func read(into out: inout [Float]) throws -> Int {
             var filled = 0
-            while filled < out.count, file.framePosition < file.length {
-                try file.read(into: buffer, frameCount: AVAudioFrameCount(min(out.count - filled, Int(buffer.frameCapacity))))
-                let n = Int(buffer.frameLength)
-                if n == 0 { break }
-                for i in 0..<n { out[filled + i] = buffer.floatChannelData![0][i] }
+            while filled < out.count {
+                if used == Int(output.frameLength) {
+                    if ended { break }
+                    try refill()
+                    continue
+                }
+                let n = min(out.count - filled, Int(output.frameLength) - used)
+                for i in 0..<n { out[filled + i] = output.floatChannelData![0][used + i] }
                 filled += n
+                used += n
             }
             for i in filled..<out.count { out[i] = 0 }
             return filled
+        }
+
+        private func refill() throws {
+            output.frameLength = 0
+            used = 0
+            nonisolated(unsafe) var readError: Error?
+            let status = converter.convert(to: output, error: nil) { [file, input] _, inputStatus in
+                input.frameLength = 0
+                if file.framePosition < file.length {
+                    do { try file.read(into: input) } catch { readError = error }
+                }
+                guard readError == nil, input.frameLength > 0 else {
+                    inputStatus.pointee = .endOfStream
+                    return nil
+                }
+                inputStatus.pointee = .haveData
+                return input
+            }
+            if let readError { throw readError }
+            if status == .error { throw ProcessingError.unreadableAudio(file.url.lastPathComponent) }
+            ended = status == .endOfStream || output.frameLength == 0
         }
     }
 }

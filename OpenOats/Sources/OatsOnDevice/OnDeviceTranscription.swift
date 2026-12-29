@@ -90,7 +90,7 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
             var tokens: [TokenTiming] = []
             for piece in Self.pieces(samples) {
                 let audio = Array(samples[piece]) + [Float](repeating: 0, count: max(0, 16_000 - piece.count))
-                let offset = Double(piece.lowerBound) / TrackAudio.sampleRate
+                let offset = Double(piece.lowerBound) / TrackAudio.modelRate
                 tokens += (try await parakeet!.transcribe(audio, source: .system).tokenTimings ?? []).map {
                     TokenTiming(token: $0.token, tokenId: $0.tokenId, startTime: $0.startTime + offset,
                                 endTime: $0.endTime + offset, confidence: $0.confidence)

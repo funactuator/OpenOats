@@ -66,7 +66,7 @@ struct Workspace {
 
     func pcm(seconds: Double) -> Data {
         var data = Data()
-        for i in 0..<Int(seconds * 16_000) {
+        for i in 0..<Int(seconds * 48_000) {
             var sample = Int16(sin(Double(i) * 0.1) * 8000).littleEndian
             withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
         }
