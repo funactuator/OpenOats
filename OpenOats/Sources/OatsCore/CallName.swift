@@ -14,7 +14,7 @@ public enum CallName {
     private static let browsers: Set<String> = [
         "com.google.Chrome", "company.thebrowser.Browser", "company.thebrowser.dia", "com.brave.Browser",
         "com.microsoft.edgemac", "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
-        "org.chromium.Chromium", "com.apple.Safari",
+        "org.chromium.Chromium", "com.apple.Safari", "ai.perplexity.comet",
     ]
 
     private static func name(in title: String, app: CallApp) -> String? {
