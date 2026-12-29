@@ -3,15 +3,16 @@ import CoreMediaIO
 import Foundation
 import OatsCore
 
-/// Reports Calls from Core Audio's per-process state. Costs nothing while no mic is in use: input devices wake it,
-/// then it samples the audio clients (and whether a camera is on) every 1 s until the mic is free and no Call is left
-/// open. Reads only who is using audio and whether a camera runs, never audio or video, so it needs no permission.
+/// Reports Calls from Core Audio's per-process state: samples the audio clients (and whether a camera is on) every
+/// 1 s, and at once when an input device starts. It never sleeps until then: a Call that starts while our own
+/// recording holds the mic starts no device, and one missed notification would be a missed Call. Reads only who is using audio and whether a camera runs, never audio or video, so it needs no permission.
 public final class CallWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.openoats.calls", qos: .utility)
     private let onSample: @Sendable ([CallEvent]) -> Void
     private var detector = CallWatcher.quickDetector()
     private var devices: [AudioDeviceID] = []
-    private var sampling = false
+    /// The loop now running; a wake-up replaces it.
+    private var round = 0
     private var running = false
     private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.wake() }
     private static let interval: TimeInterval = 1
@@ -48,13 +49,12 @@ public final class CallWatcher: @unchecked Sendable {
         }
     }
 
-    /// A device appeared or started/stopped somewhere: follow the device list, and sample if not already.
+    /// A device appeared or started/stopped somewhere: follow the device list, and sample now.
     private func wake() {
         guard running else { return }
         watch(AudioDevices.inputDevices())
-        guard !sampling else { return }
-        sampling = true
-        sample()
+        round += 1
+        sample(round)
     }
 
     private func watch(_ now: [AudioDeviceID]) {
@@ -64,12 +64,12 @@ public final class CallWatcher: @unchecked Sendable {
         devices = now
     }
 
-    private func sample() {
-        guard running else { return sampling = false }
+    private func sample(_ current: Int) {
+        guard running, current == round else { return }
         let clients = Self.audioClients()
-        onSample(detector.update(clients, cameraOn: Self.cameraOn(), at: Date()))
-        guard clients.contains(where: \.input) || detector.isTracking else { return sampling = false }
-        queue.asyncAfter(deadline: .now() + Self.interval) { [weak self] in self?.sample() }
+        let cameraOn = clients.contains(where: \.input) && Self.cameraOn() // only ever backs up an app on the mic
+        onSample(detector.update(clients, cameraOn: cameraOn, at: Date()))
+        queue.asyncAfter(deadline: .now() + Self.interval) { [weak self] in self?.sample(current) }
     }
 
     /// Every other process with a running input or output stream (macOS 14 process objects).

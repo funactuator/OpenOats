@@ -149,7 +149,7 @@ final class AppModel: ObservableObject {
         calls.removeAll { $0 == call }
     }
 
-    /// About every second while a Call may be on: what changed, then the rule.
+    /// About every second: what changed, then the rule.
     private func look(_ events: [CallEvent]) {
         events.forEach(handle)
         // Fork: record without asking. The prompt stays for the case where onboarding isn't finished.
@@ -169,6 +169,8 @@ final class AppModel: ObservableObject {
             calls.append(call)
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
             if recorder == nil, !settings.consentAcknowledged { CallPrompt.post(call) }
+            // A recording started by hand belongs to the first Call that starts in it, and ends with it.
+            if recorder != nil, recordingCall == nil { tie(to: call) }
         case let .ended(call):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])
