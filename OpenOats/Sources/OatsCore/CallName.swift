@@ -24,7 +24,7 @@ public enum CallName {
         switch app.name {
         case "WhatsApp": first(/(.+) [-–—] WhatsApp (?:voice |video |group )*call/, title)
         case "Zoom": zoom(title)
-        case "Microsoft Teams": teams(title)
+        case "Microsoft Teams": teams(title) ?? teamsWindow(title)
         case "Webex": first(/(.+?) [-–—] Webex/, title)
         case "Slack": slack(title)
         case "FaceTime": title.hasPrefix("FaceTime") ? first(/FaceTime with (.+)/, title) : title
@@ -38,11 +38,21 @@ public enum CallName {
         return topic
     }
 
+    private static let teamsTabs = ["Activity", "Calendar", "Chat", "Teams", "Files", "Assignments", "Settings", "Calls", "People", "Notifications", "OneDrive", "Apps"]
+
+    /// The Teams app on the Mac titles a call's window with the person or the subject alone, and the pre-join window
+    /// `Meeting join | Subject`. The main window carries a tab word in front.
+    private static func teamsWindow(_ title: String) -> String? {
+        guard !title.hasSuffix("Microsoft Teams"), !title.hasSuffix("(work or school)"),
+              !["Window", "Notification", "Meeting", "Teams NRC"].contains(title), !title.localizedCaseInsensitiveContains("sharing"),
+              !teamsTabs.contains(where: { title == $0 || title.hasPrefix($0 + " |") }) else { return nil }
+        return title.replacing(/^Meeting\ (?:join|compact\ view)\ \|\ /, with: "")
+    }
+
     /// `Subject | Microsoft Teams` or `Name | Microsoft Teams`. The app's own tabs carry a tab word in front.
     private static func teams(_ title: String) -> String? {
         guard var name = first(/(.+?) \| Microsoft Teams(?: \(work or school\))?/, title) else { return nil }
-        let tabs = ["Activity", "Calendar", "Chat", "Teams", "Files", "Assignments", "Settings", "Calls", "People", "Notifications", "OneDrive", "Apps"]
-        if tabs.contains(where: { name == $0 || name.hasPrefix($0 + " |") }) { return nil }
+        if teamsTabs.contains(where: { name == $0 || name.hasPrefix($0 + " |") }) { return nil }
         name = name.replacing(/^Meeting (?:compact view \| )?(?:with )?/, with: "")
         name = name.replacing(/\ \|\ .*/, with: "")
         return name == "Meeting" ? nil : name

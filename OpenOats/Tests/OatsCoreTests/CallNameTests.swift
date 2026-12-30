@@ -12,6 +12,10 @@ import Testing
         #expect(name("us.zoom.xos", "Zoom Workplace", "Weekly sync - Zoom") == "Weekly sync")
         #expect(name("com.microsoft.teams2", "Chat | Ravi | Acme | a@b.com | Microsoft Teams", "Budget review | Microsoft Teams") == "Budget review")
         #expect(name("com.microsoft.teams2", "Meeting with Ravi Kumar | Microsoft Teams") == "Ravi Kumar")
+        // The titles the Teams app on the Mac really shows during a call: no "| Microsoft Teams" at the end.
+        #expect(name("com.microsoft.teams2", "Chat | Project - Internal", "Meera Shah", "Window") == "Meera Shah")
+        #expect(name("com.microsoft.teams2", "Chat | Acme | new-joiners", "Chat | Ravi Kumar", "Meeting join | Quick Sync", "Quick Sync", "Window") == "Quick Sync")
+        #expect(name("com.microsoft.teams2", "Chat | Ravi Kumar", "Calendar", "Microsoft Teams", "Window") == nil)
         #expect(name("com.tinyspeck.slackmacgap", "general (Channel) - Acme - Slack", "Huddle in #design - Acme") == "#design")
         #expect(name("com.google.Chrome", "Meet - Design review - Camera and microphone recording - Google Chrome - Work") == "Design review")
         #expect(name("com.brave.Browser", "Standup | Microsoft Teams - Brave") == "Standup")
