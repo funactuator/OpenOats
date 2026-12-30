@@ -22,7 +22,21 @@ import Testing
         #expect(name("com.apple.FaceTime", "FaceTime with Ravi") == "Ravi")
     }
 
+    @Test func dropsTheWordsBrowsersAndAppsAdd() {
+        for added in ["High memory usage - 1.2 GB", "Audio muted", "Tab content shared", "Pinned"] {
+            #expect(name("com.google.Chrome", "Meet - Design review - \(added) - Google Chrome") == "Design review")
+        }
+        #expect(name("com.microsoft.edgemac", "Meet - Design review and 2 more pages - Work - Microsoft Edge") == "Design review")
+        #expect(name("com.microsoft.teams2", "Meeting join | Budget | Acme | a@b.com | Microsoft Teams") == "Budget")
+        #expect(name("com.microsoft.teams2", "Meeting compact view | Budget | Acme | a@b.com") == "Budget")
+        #expect(name("com.microsoft.teams2", "Meeting rooms plan | Microsoft Teams") == "Meeting rooms plan")
+    }
+
     @Test func givesNoNameRatherThanAWrongOne() {
+        for own in ["Copilot", "Communities", "Sales | Acme"] { #expect(name("com.microsoft.teams2", own) == nil) }
+        #expect(name("com.google.Chrome", "Launch Meeting - Zoom - Google Chrome") == nil)
+        #expect(name("com.apple.FaceTime", "General") == nil)
+        #expect(name("com.tinyspeck.slackmacgap", "Huddle - Acme - Slack") == nil)
         #expect(name("net.whatsapp.WhatsApp", "WhatsApp") == nil)
         #expect(name("us.zoom.xos", "Zoom Meeting", "Asha Rao's Zoom Meeting - Zoom") == nil)
         #expect(name("com.microsoft.teams2", "Calendar | Microsoft Teams", "Teams NRC") == nil)

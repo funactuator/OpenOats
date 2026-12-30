@@ -20,6 +20,9 @@ public enum CallName {
         "com.apple.SafariTechnologyPreview",
     ]
 
+    /// FaceTime's own windows, which name nothing.
+    private static let faceTimeOwn: Set<String> = ["General", "Settings", "Preferences", "Blocked", "Video", "Window"]
+
     private static func name(in title: String, app: CallApp) -> String? {
         switch app.name {
         case "WhatsApp": first(/(.+) [-–—] WhatsApp (?:voice |video |group )*call/, title)
@@ -27,13 +30,13 @@ public enum CallName {
         case "Microsoft Teams": teams(title) ?? teamsWindow(title)
         case "Webex": first(/(.+?) [-–—] Webex/, title)
         case "Slack": slack(title)
-        case "FaceTime": title.hasPrefix("FaceTime") ? first(/FaceTime with (.+)/, title) : title
+        case "FaceTime": title.hasPrefix("FaceTime") ? first(/FaceTime with (.+)/, title) : (faceTimeOwn.contains(title) ? nil : title)
         default: browsers.contains(app.id) ? browser(title) : nil
         }
     }
 
     private static func zoom(_ title: String) -> String? {
-        guard let topic = first(/(.+?) [-–—] Zoom/, title), !["Zoom", "Zoom Meeting", "Zoom Webinar"].contains(topic),
+        guard let topic = first(/(.+?) [-–—] Zoom/, title), !["Zoom", "Zoom Meeting", "Zoom Webinar", "Launch Meeting", "Join Meeting"].contains(topic),
               !topic.contains("Personal Meeting Room") else { return nil }
         return topic
     }
@@ -44,29 +47,31 @@ public enum CallName {
     /// `Meeting join | Subject`. The main window carries a tab word in front.
     private static func teamsWindow(_ title: String) -> String? {
         guard !title.hasSuffix("Microsoft Teams"), !title.hasSuffix("(work or school)"),
-              !["Window", "Notification", "Meeting", "Teams NRC"].contains(title), !title.localizedCaseInsensitiveContains("sharing"),
+              !["Window", "Notification", "Meeting", "Teams NRC", "Microsoft Teams", "Copilot", "Meet", "Communities", "Search", "(No title)"].contains(title), !title.localizedCaseInsensitiveContains("sharing"),
               !teamsTabs.contains(where: { title == $0 || title.hasPrefix($0 + " |") }) else { return nil }
-        return title.replacing(/^Meeting\ (?:join|compact\ view)\ \|\ /, with: "")
+        if let call = first(/Meeting (?:join|compact view) \| ([^|]+?)(?: \| .*)?/, title) { return call }
+        return title.contains("|") ? nil : title
     }
 
     /// `Subject | Microsoft Teams` or `Name | Microsoft Teams`. The app's own tabs carry a tab word in front.
     private static func teams(_ title: String) -> String? {
         guard var name = first(/(.+?) \| Microsoft Teams(?: \(work or school\))?/, title) else { return nil }
         if teamsTabs.contains(where: { name == $0 || name.hasPrefix($0 + " |") }) { return nil }
-        name = name.replacing(/^Meeting (?:compact view \| )?(?:with )?/, with: "")
+        name = name.replacing(/^Meeting\ (?:(?:join|compact\ view)\ \|\ |with\ )/, with: "")
         name = name.replacing(/\ \|\ .*/, with: "")
-        return name == "Meeting" ? nil : name
+        return ["Meeting", "Copilot", "Meet", "Communities", "Search", "(No title)"].contains(name) ? nil : name
     }
 
     /// Only a huddle's own window; the main Slack window shows whatever channel is open.
     private static func slack(_ title: String) -> String? {
-        first(/Huddle(?: in| with|:| [-–—]) (.+?)(?: [-–—] .*)?/, title) ?? first(/(.+?) [-–—] Huddle(?: [-–—] .*)?/, title)
+        first(/Huddle(?: in| with|:) (.+?)(?: [-–—] .*)?/, title) ?? first(/(.+?) [-–—] Huddle(?: [-–—] .*)?/, title)
     }
 
     /// The front tab of a browser window: Google Meet, or Teams or Zoom on the web.
     private static func browser(_ title: String) -> String? {
-        let page = title.replacing(/\ [-–—]\ (?:Google Chrome|Brave|Microsoft\u{200B}? Edge|Mozilla Firefox|Vivaldi|Opera|Chromium|Arc|Audio playing|Camera and microphone recording|Camera recording|Microphone recording)\b.*/, with: "")
-        if let meeting = first(/Meet [-–—] (.+)/, page) {
+        let page = title.replacing(/\ [-–—]\ (?:Google Chrome|Brave|Microsoft\u{200B}? Edge|Mozilla Firefox|Vivaldi|Opera|Chromium|Arc|Audio playing|Camera and microphone recording|Camera recording|Microphone recording|High memory usage|Memory usage|Tab content shared|Desktop content shared|Video playing in picture-in-picture|Audio muted|Pinned|Part of )\b.*/, with: "")
+            .replacing(/\ and\ [0-9]+\ more\ (?:pages?|tabs?)\b.*/, with: "")
+        if let meeting = first(/(?:Google Meet [-–—] )?Meet [-–—] (.+)/, page) {
             return meeting.wholeMatch(of: /[a-z]{3}-[a-z]{4}-[a-z]{3}/) == nil ? meeting : nil
         }
         return teams(page) ?? zoom(page)
