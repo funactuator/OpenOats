@@ -139,11 +139,12 @@ final class AppModel: ObservableObject {
         guard app.hasSuffix(".app") else { return }
         let mayAct: @Sendable () -> Bool = { [running] in !running.withLock { $0 }.worthKeeping }
         let restart: @Sendable () -> Void = { [kept] in
-            if kept.withLock({ $0 }) { _exit(1) } // `oats keep-open` opens it again
+            if kept.withLock({ $0 }) { CallNamer.putBack(quitting: true); _exit(1) } // `oats keep-open` opens it again
             let relaunch = Process()
             relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
             relaunch.arguments = ["-c", "sleep 2; /usr/bin/open -g \"$0\"", app]
             try? relaunch.run()
+            CallNamer.putBack(quitting: true)
             _exit(1)
         }
         // A start or stop that never returns blocks every later recording too. Trying to start can rightly take 9 s and
@@ -318,7 +319,7 @@ final class AppModel: ObservableObject {
         recordingCall = call
         guard let recorder else { return } // still starting; `began` comes back here
         _ = namer?.finish()
-        namer = CallNamer(call) { recorder.name($0) }
+        namer = CallNamer(call, folder: recorder.folder.url) { recorder.name($0) } onPeople: { recorder.people($0) }
     }
 
     private func startFailed(_ error: any Error, retrying: Bool = false) {
@@ -338,7 +339,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Nothing records any more, as far as the app is concerned. Returns what was seen of the Call's name.
-    private func letGo() -> (name: String?, titles: [String])? {
+    private func letGo() -> (name: String?, people: String?, titles: [String])? {
         defer { namer = nil }
         recorder = nil
         starting = false
@@ -348,10 +349,11 @@ final class AppModel: ObservableObject {
         return namer?.finish()
     }
 
-    /// Titles the Meeting after the Call's window, ahead of the calendar. Without a name, the titles seen are kept
-    /// beside the tracks, to tell which app's window to learn.
-    private func name(_ folder: MeetingFolder, _ seen: (name: String?, titles: [String])?) {
+    /// Titles the Meeting after the Call's window, ahead of the calendar; the people in it name it only when neither
+    /// does. Without a title's name, the titles seen are kept beside the tracks, to tell which app's window to learn.
+    private func name(_ folder: MeetingFolder, _ seen: (name: String?, people: String?, titles: [String])?) {
         guard let seen else { return }
+        if let people = seen.people { _ = try? folder.updateStatus { $0.people = people } }
         if let name = seen.name {
             _ = try? folder.updateStatus { $0.title = $0.title ?? name }
         } else if !seen.titles.isEmpty {
@@ -464,7 +466,7 @@ final class AppModel: ObservableObject {
     private func refreshQueue() {
         queue = store.list().compactMap { folder in
             guard let status = try? folder.readStatus(), status.state == .processing else { return nil }
-            return QueuedMeeting(id: folder.id, label: status.title ?? status.startedAt.formatted(date: .abbreviated, time: .shortened))
+            return QueuedMeeting(id: folder.id, label: status.title ?? status.people ?? status.startedAt.formatted(date: .abbreviated, time: .shortened))
         }
     }
 

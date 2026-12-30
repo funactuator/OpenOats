@@ -22,6 +22,8 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
     public var meetingFileHash: String?
     /// Set by Rename or from the calendar event at Stop; wins over the Notes title when the Meeting file is written again.
     public var title: String?
+    /// The people in the call ("Ravi, Meera +3"), which names the Meeting when it has no `title`.
+    public var people: String?
     /// Set when the Meeting finished with "Copy Meetings to Google Drive" on; nil means it isn't copied.
     public var drive: DriveCopy?
 

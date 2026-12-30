@@ -1,4 +1,5 @@
 import AppKit
+import OatsCapture
 import OatsCore
 import SwiftUI
 import UserNotifications
@@ -119,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @MainActor func applicationWillTerminate(_ notification: Notification) {
+        CallNamer.putBack(quitting: true)
         AppModel.shared.stopProcessingChild()
         AppModel.shared.closeRecording()
     }

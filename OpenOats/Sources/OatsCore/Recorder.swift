@@ -289,6 +289,14 @@ public final class Recorder: @unchecked Sendable {
         }
     }
 
+    /// Keeps the name made of the people in the call, which may still grow.
+    public func people(_ name: String) {
+        queue.async { [self] in
+            guard !finished else { return }
+            _ = try? folder.updateStatus { $0.people = name }
+        }
+    }
+
     /// Appends pending samples to the track files, where other processes can read them at once.
     private func write() throws {
         for (track, var writer) in writers where !writer.pending.isEmpty {

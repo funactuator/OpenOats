@@ -173,7 +173,7 @@ public enum Processing {
     static func writeMeetingFile(_ folder: MeetingFolder, turns: [Turn], options: ProcessingOptions) throws {
         let status = try folder.readStatus()
         let notes = folder.readCheckpoint("notes", as: Notes.self)
-        let title = status.title ?? notes?.title
+        let title = status.title ?? status.people ?? notes?.title
         let content = MeetingFileWriter.Content(
             meetingID: folder.id, title: title, startedAt: status.startedAt, duration: status.length ?? 60,
             language: status.language, engine: status.transcriptionBackend, interrupted: status.interrupted,

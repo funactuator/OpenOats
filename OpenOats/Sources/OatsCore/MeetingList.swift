@@ -36,7 +36,7 @@ extension MeetingStore {
             case .done: status.interrupted ? .interrupted : .done
             }
             return MeetingEntry(
-                id: folder.id, title: file.flatMap { MeetingFileHeader(url: $0)?.title } ?? status.title
+                id: folder.id, title: file.flatMap { MeetingFileHeader(url: $0)?.title } ?? status.title ?? status.people
                     ?? MeetingFileWriter.fallbackTitle(status.startedAt),
                 date: status.startedAt, duration: status.length,
                 state: state, folder: folder, meetingFile: file)
