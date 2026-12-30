@@ -27,6 +27,8 @@ struct MeetingsWindow: View {
     @State private var query = ""
     @State private var place = FolderBook.Place.all
     @FocusState private var searchFocused: Bool
+    @State private var range = DateFilter.all
+    @AppStorage("collapsedDays", store: AppModel.shared.settings.defaults) private var collapsed = CollapsedDays()
 
     private enum FolderPrompt {
         case new(moving: MeetingEntry?)
@@ -144,7 +146,10 @@ struct MeetingsWindow: View {
 
     // MARK: Call list
 
-    private var shown: [MeetingEntry] { book.meetings(in: place, query: query, of: entries) }
+    private var shown: [MeetingEntry] { range.apply(unfiltered) }
+    private var unfiltered: [MeetingEntry] { book.meetings(in: place, query: query, of: entries) }
+    /// The calls with a row on screen. Search results are never hidden by a closed day.
+    private var rows: [MeetingEntry] { searching ? shown : collapsed.visible(shown) }
     private var searching: Bool { !query.allSatisfy(\.isWhitespace) }
 
     private var placeName: String {
@@ -184,7 +189,7 @@ struct MeetingsWindow: View {
                 }
                 Button("No, Only This One", role: .cancel) {}
             }
-            searchField
+            searchRow
             if let folderProblem {
                 Text(folderProblem).font(Theme.caption).foregroundStyle(Theme.attention).textSelection(.enabled)
                     .padding(.horizontal, Theme.s4).padding(.bottom, Theme.s2)
@@ -222,11 +227,11 @@ struct MeetingsWindow: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.s2) {
                     ForEach(FolderBook.days(shown), id: \.day) { group in
-                        HStack(alignment: .top, spacing: Theme.s1) {
-                            DayStamp(day: group.day)
-                            VStack(alignment: .leading, spacing: 2) {
-                                ForEach(group.meetings) { row($0) }
-                            }
+                        DayGroup(day: group.day, count: group.meetings.count,
+                                 collapsed: !searching && collapsed.contains(group.day), canCollapse: !searching,
+                                 holdsSelection: group.meetings.contains { $0.id == model.selection },
+                                 toggle: { toggle(group.day) }, setAll: { setAll($0) }) {
+                            ForEach(group.meetings) { row($0) }
                         }
                     }
                 }
@@ -235,46 +240,95 @@ struct MeetingsWindow: View {
                 .animation(Theme.gentle, value: book)
                 // A new list when a title or a folder choice changes: the lazy list otherwise keeps showing old
                 // rows (old title, old menu).
-                .id(ListIdentity(book: book, titles: entries.map(\.title), query: query, place: place))
+                .id(ListIdentity(book: book, titles: entries.map(\.title), query: query, place: place, range: range))
             }
             // A Meeting picked from elsewhere (a notification, the first one on opening) must be on screen.
-            .onChange(of: model.selection, initial: true) { _, id in
+            // `selected`, not the selection: a new recording is selected before the list has it.
+            .onChange(of: selected?.id, initial: true) { _, id in
                 reveal(id)
-                withAnimation(Theme.snappy) { proxy.scrollTo(id) }
+                // The lazy list may not have made the row yet: its day first.
+                if let day = entries.first(where: { $0.id == id }).map({ Calendar.current.startOfDay(for: $0.date) }) {
+                    proxy.scrollTo(day)
+                }
+                DispatchQueue.main.async { withAnimation(Theme.snappy) { proxy.scrollTo(id) } }
             }
             .onChange(of: entries.isEmpty) { reveal(model.selection) }
+            // A call picked from search results stays on screen when the search is cleared.
+            .onChange(of: searching) { _, on in
+                if !on, shown.contains(where: { $0.id == model.selection }) { reveal(model.selection) }
+            }
         }
         .focusable()
         .focused($listFocused)
         .focusEffectDisabled()
         .onMoveCommand { direction in
-            if direction == .up || direction == .down { step(direction == .up ? -1 : 1) }
+            if direction == .up || direction == .down {
+                step(direction == .up ? -1 : 1)
+            } else if !searching, let entry = shown.first(where: { $0.id == model.selection }) {
+                // Left closes the selected call's day, Right opens it.
+                collapsed.set(direction == .left, [entry.date])
+            }
         }
         .onKeyPress(.escape) {
             guard searching else { return .ignored }
             query = ""
             return .handled
         }
-        .onKeyPress(.return) { selected.map { beginRename($0) } != nil ? .handled : .ignored }
-        .onDeleteCommand { if let entry = selected, !entry.isBusy { deleting = entry } }
+        .onKeyPress(.return) { selectedRow.map { beginRename($0) } != nil ? .handled : .ignored }
+        .onDeleteCommand { if let entry = selectedRow, !entry.isBusy { deleting = entry } }
         .overlay(alignment: .top) {
             if shown.isEmpty {
-                Text(emptyText).font(Theme.meta).foregroundStyle(Theme.ink3).multilineTextAlignment(.center).padding(Theme.s5)
+                VStack(spacing: Theme.s3) {
+                    Text(emptyText).font(Theme.meta).foregroundStyle(Theme.ink3).multilineTextAlignment(.center)
+                    if hiddenByDate {
+                        Button("Show All Time") { range = .all }.buttonStyle(PillButtonStyle(filled: false))
+                    }
+                }
+                .padding(Theme.s5)
             }
         }
     }
 
+    /// The date filter is why the list is empty.
+    private var hiddenByDate: Bool { range != .all && shown.isEmpty && !unfiltered.isEmpty }
+
     private var emptyText: String {
         if entries.isEmpty { return "Your Meetings will appear here." }
+        if hiddenByDate {
+            let when = range.label.lowercased()
+            if searching { return "No call or folder named “\(query)” \(when)." }
+            return switch place {
+            case .all: "No calls \(when)."
+            case .noFolder: "No calls without a folder \(when)."
+            case .folder: "No calls in “\(placeName)” \(when)."
+            }
+        }
         if searching { return "No call or folder is named “\(query)”." }
         return place == .noFolder ? "Every call is in a folder." : "No calls here yet. Drag a call onto this folder."
     }
 
-    /// A newly selected Meeting that the list doesn't show (a new recording, a notification) brings up "All calls".
+    /// A newly selected Meeting that the list doesn't show (a new recording, a notification) brings up "All calls",
+    /// without the date filter if that hides it, and opens its day.
     private func reveal(_ id: String?) {
-        guard entries.contains(where: { $0.id == id }), !shown.contains(where: { $0.id == id }) else { return }
-        query = ""
-        place = .all
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
+        if !shown.contains(where: { $0.id == id }) {
+            query = ""
+            place = .all
+            if range.apply([entry]).isEmpty { range = .all }
+        }
+        if !searching, collapsed.contains(entry.date) { collapsed.set(false, [entry.date]) }
+    }
+
+    /// The selected Meeting, only while its row is on screen: keys don't act on a hidden row.
+    private var selectedRow: MeetingEntry? { rows.first { $0.id == model.selection } }
+
+    private func toggle(_ day: Date) {
+        if NSEvent.modifierFlags.contains(.option) { return setAll(!collapsed.contains(day)) }
+        withAnimation(Theme.snappy) { collapsed.set(!collapsed.contains(day), [day]) }
+    }
+
+    private func setAll(_ closed: Bool) {
+        withAnimation(Theme.snappy) { collapsed.set(closed, shown.map(\.date)) }
     }
 
     private struct ListIdentity: Hashable {
@@ -282,12 +336,22 @@ struct MeetingsWindow: View {
         let titles: [String]
         let query: String
         let place: FolderBook.Place
+        let range: DateFilter
+    }
+
+    /// Search, then the date filter.
+    private var searchRow: some View {
+        HStack(spacing: Theme.s1) {
+            searchField
+            DateFilterControl(range: $range)
+        }
+        .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s2)
     }
 
     private var searchField: some View {
         HStack(spacing: Theme.s2) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3).accessibilityHidden(true)
-            TextField("Search names and folders", text: $query)
+            TextField(range == .all ? "Search names and folders" : "Search", text: $query)
                 .textFieldStyle(.plain).font(Theme.ui).foregroundStyle(Theme.ink)
                 .focused($searchFocused)
                 .onKeyPress(.upArrow) { step(-1); return .handled }
@@ -301,17 +365,14 @@ struct MeetingsWindow: View {
         }
         .padding(.horizontal, Theme.s2).padding(.vertical, Theme.s2 - 2)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.r1, style: .continuous))
-        .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s2)
         .background { Button("Find") { searchFocused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
     }
 
     /// The row above (-1) or below (1) the selected one.
     private func step(_ by: Int) {
-        let rows = shown
-        let next = rows.firstIndex { $0.id == model.selection }.map { $0 + by } ?? 0
-        guard rows.indices.contains(next) else { return }
+        guard let next = CallList.step(from: model.selection, by: by, in: shown, visible: rows) else { return }
         // Typing goes on in the search field while the arrows move the selection.
-        if searchFocused { withAnimation(Theme.snappy) { model.selection = rows[next].id } } else { select(rows[next]) }
+        if searchFocused { withAnimation(Theme.snappy) { model.selection = next.id } } else { select(next) }
     }
 
     // MARK: Folders
@@ -521,7 +582,8 @@ struct MeetingsWindow: View {
 
     private func ensureSelection(_ fresh: [MeetingEntry]) {
         if model.selection == nil || !fresh.contains(where: { $0.id == model.selection }) {
-            model.selection = fresh.first?.id
+            // The first row on screen, so picking it opens no closed day.
+            model.selection = rows.first?.id
         }
     }
 
