@@ -89,7 +89,7 @@ do {
         // The app runs this as its Processing child, one Meeting at a time.
         args.removeFirst()
         let options = processingOptions(&args)
-        guard args.count == 1, let folder = meetingStore.folder(id: args[0]) else { throw CLIError("No Meeting \(args.joined()).") }
+        guard args.count == 1, let folder = meetingStore.folder(id: args[0]) else { throw CLIError("No call \(args.joined()).") }
         if try folder.readStatus().state == .done { try Processing.prepareReprocess(folder) }
         print(try await run(folder, options))
     case ("clean", 3...4):

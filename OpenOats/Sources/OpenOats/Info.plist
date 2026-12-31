@@ -32,11 +32,11 @@
     <key>LSMinimumSystemVersion</key>
     <string>14.2</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>OpenOats needs microphone access to record your side of a meeting.</string>
+    <string>OpenOats needs microphone access to record your side of a call.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>OpenOats needs system audio recording access to record the other side of a meeting.</string>
+    <string>OpenOats needs system audio recording access to record the other side of a call.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>OpenOats names each meeting after the calendar event it happened in. Your calendar stays on this Mac.</string>
+    <string>OpenOats names each call after the calendar event it happened in. Your calendar stays on this Mac.</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>LSMultipleInstancesProhibited</key>

@@ -70,6 +70,13 @@ public struct CollapsedDays: RawRepresentable, Equatable, Sendable {
 }
 
 public enum CallList {
+    /// The selection after the list changed: a call that is no longer in it gives way to the first row on screen.
+    /// An id that isn't in `entries` yet (a new recording) is left alone.
+    public static func selection(_ id: String?, entries: [MeetingEntry], in meetings: [MeetingEntry], visible: [MeetingEntry]) -> String? {
+        if let id, meetings.contains(where: { $0.id == id }) || !entries.contains(where: { $0.id == id }) { return id }
+        return visible.first?.id
+    }
+
     /// The row above (-1) or below (1) the selected one. `visible` is `meetings` without the rows of closed days,
     /// so from a selection inside a closed day the arrows go to the nearest row on that side.
     public static func step(from id: String?, by: Int, in meetings: [MeetingEntry], visible: [MeetingEntry]) -> MeetingEntry? {

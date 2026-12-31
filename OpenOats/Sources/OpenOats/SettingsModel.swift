@@ -59,7 +59,7 @@ final class SettingsModel: ObservableObject {
             set: { self.settings.notesPrompt = $0 == NotesWriter.defaultPrompt ? nil : $0 }
     }
 
-    /// The backend picker: "" = off (None / On-device), "custom" = an address of your own, else a Preset name.
+    /// The backend picker: "" = off (Off / This Mac), "custom" = an address of your own, else a Preset name.
     func choice<K>(_ path: WritableKeyPath<OatsCore.Settings, BackendConfig<K>>, presets: [Preset<K>], off: K, custom: K) -> Binding<String> {
         Binding {
             let config = self.settings[keyPath: path]
@@ -134,7 +134,7 @@ final class SettingsModel: ObservableObject {
         HotkeyMonitor.register(hotkey)
     }
 
-    /// The "Name Meetings after calendar events" switch. Turning it on asks for calendar access the first time and
+    /// The "Calendar names" switch. Turning it on asks for calendar access the first time and
     /// stays on only once access is granted; a declined prompt saves "off", so nothing asks again.
     var calendarTitles: Binding<Bool> {
         Binding { self.settings.titleFromCalendar == true } set: { self.setCalendarTitles($0) }

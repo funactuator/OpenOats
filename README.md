@@ -58,19 +58,19 @@ That's the whole app. There is nothing to set up before your first meeting and n
 
 - Transcription runs on your Mac: Parakeet v3 for 25 European languages and Whisper large-v3-turbo for the rest, picked from your language setting.
 - Your audio, transcripts and notes never leave your Mac unless you turn on a cloud service yourself. There is no account to create.
-- Anonymous usage stats, off in Settings › Advanced.
+- Anonymous usage data. Turn it off in Settings › Advanced.
 - API keys you add are stored in the macOS Keychain.
 - Meeting files are plain markdown in a folder you choose. They open in Obsidian or any editor, and action items use Dataview fields (`[owner:: You]`, `[due:: 2026-11-20]`).
 - You can have the audio deleted once the Meeting file is written.
 
 ## AI, only if you want it
 
-Out of the box you get the Transcript with no key and no service. To get Notes as well, pick a Notes backend in Settings › AI:
+Out of the box you get the Transcript with no key and no service. To get Notes as well, pick a Notes service in Settings › AI:
 
 - **On your Mac:** Ollama, LM Studio, MLX, llama.cpp
 - **In the cloud:** OpenAI, OpenRouter, Requesty, Anthropic, Gemini, or any OpenAI-compatible endpoint
 
-The Notes backend only ever sees text. It writes the summary, decisions and action items, and fixes the spelling of names and terms you add under Vocabulary.
+The Notes service only ever sees text. It writes the summary, decisions and action items, and fixes the spelling of names and terms you add under Special words.
 
 You can also send transcription to a cloud or self-hosted service: OpenAI, Groq, Cohere, ElevenLabs, AssemblyAI, Gemini or your own Whisper server. Every backend has a Test button.
 

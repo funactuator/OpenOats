@@ -92,7 +92,7 @@ final class AppModel: ObservableObject {
         Migration.runIfNeeded(settings)
         let recovered = store.recoverInterruptedMeetings()
         for meeting in recovered {
-            Notifier.post(meeting.message, "Its Meeting file will be marked as interrupted.", meeting: meeting.folder.id)
+            Notifier.post(meeting.message, "The call will be marked as interrupted.", meeting: meeting.folder.id)
         }
         Task {
             for meeting in recovered { await nameFromCalendar(meeting.folder) }
@@ -174,7 +174,7 @@ final class AppModel: ObservableObject {
         guard busy else { return }
         finishRecording()
         stoppedForSleep = true
-        Notifier.post("Recording stopped", "Your Mac went to sleep. The meeting will be processed as usual.")
+        Notifier.post("Recording stopped", "Your Mac went to sleep. The call will be processed as usual.")
     }
 
     /// The Call detector still holds the Call recorded before sleep, and asks once per Call, so a Call that is still
@@ -372,7 +372,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// With "Name Meetings after calendar events" (this Mac's calendars) or its Google Calendar counterpart on,
+    /// With "Calendar names" (this Mac's calendars) or its Google Calendar counterpart on,
     /// titles a just-recorded Meeting after the event it was part of, before Processing writes its Meeting file.
     /// Without a match, or with Google unreachable, the Notes title is used, as always.
     private func nameFromCalendar(_ folder: MeetingFolder) async {
@@ -523,7 +523,7 @@ final class AppModel: ObservableObject {
         process.terminationHandler = { process in
             let ok = process.terminationStatus == 0
             Task { @MainActor in
-                AppModel.shared.modelDownload = ok ? "Transcription model ready." : "The transcription model will download with your first Meeting."
+                AppModel.shared.modelDownload = ok ? "Transcription model ready." : "The transcription model will download with your first call."
             }
         }
         modelDownload = "Downloading the transcription model in the background…"
@@ -535,13 +535,13 @@ final class AppModel: ObservableObject {
         switch status?.state {
         case .done:
             let name = status?.meetingFile.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? ""
-            Notifier.post("Meeting file ready", name, meeting: folder.id)
+            Notifier.post("Call ready", name, meeting: folder.id)
             if settings.load().google.copiesToDrive { _ = try? folder.updateStatus { $0.drive = $0.drive ?? DriveCopy() } }
             syncDrive()
             let tracks = folder.playableAudio
             let cleaner = settings.load().echoCleaner
             Task { _ = await Self.cleaner.clean(tracks, with: cleaner) } // ready before the Meeting is opened
-        case .needsAttention: Notifier.post("A Meeting needs attention", status?.lastError ?? "", meeting: folder.id)
+        case .needsAttention: Notifier.post("A call needs attention", status?.lastError ?? "", meeting: folder.id)
         case .processing where !folder.isBusy: fail(folder, "Processing stopped unexpectedly.")
         default: break // deleted, or another OpenOats (the CLI) is processing it
         }
@@ -552,7 +552,7 @@ final class AppModel: ObservableObject {
             $0.state = .needsAttention
             $0.lastError = error
         }
-        Notifier.post("A Meeting needs attention", error, meeting: folder.id)
+        Notifier.post("A call needs attention", error, meeting: folder.id)
     }
 
     /// On quit; the Meeting stays `processing` and resumes on next launch.

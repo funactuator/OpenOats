@@ -14,7 +14,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var deleteAudioAfterProcessing = false
     /// What takes the other side's echo out of the Mic track for playback.
     public var echoCleaner = EchoCleaner.localVQE13
-    /// Meeting detection: a "Record this meeting?" prompt when a Call starts.
+    /// Call alerts: a "Record this call?" prompt when a Call starts.
     public var askToRecordCalls = true
     /// `CallApp` ids the user said not to ask about again.
     public var ignoredCallApps: [String] = []

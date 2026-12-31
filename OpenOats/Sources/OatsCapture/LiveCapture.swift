@@ -62,7 +62,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
                 onProblem(error.localizedDescription)
             }
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                        "OpenOats is recording a meeting" as CFString, &assertion)
+                                        "OpenOats is recording a call" as CFString, &assertion)
             listen(kAudioHardwarePropertyDefaultInputDevice) {
                 $0.mic.devicesChanged()
                 $0.routeChanged(rebuildMic: true)

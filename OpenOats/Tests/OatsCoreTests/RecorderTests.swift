@@ -316,7 +316,7 @@ final class EventLog: @unchecked Sendable {
 
         #expect(recovered.map(\.folder.id) == [crashed.id])
         let time = Workspace.start.formatted(date: .omitted, time: .shortened)
-        #expect(recovered.first?.message == "Recovered your \(time) meeting, 1h 12m")
+        #expect(recovered.first?.message == "Recovered your \(time) call, 1h 12m")
         #expect(try Data(contentsOf: crashed.micTrackURL).count == 4_320 * 96_000)
         let status = try crashed.readStatus()
         #expect(status.state == .processing && status.interrupted)

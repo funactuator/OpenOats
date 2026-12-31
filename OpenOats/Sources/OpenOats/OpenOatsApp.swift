@@ -169,7 +169,7 @@ enum Notifier {
     }
 }
 
-/// The "Record this meeting?" notification, one per Call. Clicking it (or Record) records; it is withdrawn when
+/// The "Record this call?" notification, one per Call. Clicking it (or Record) records; it is withdrawn when
 /// the Call ends or a recording starts, so a stale prompt can't start one.
 enum CallPrompt {
     static let recordAction = "call.record"
@@ -188,7 +188,7 @@ enum CallPrompt {
     static func post(_ call: CallApp) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Record this meeting?"
+        content.title = "Record this call?"
         content.body = "\(call.name) is on a call. Click to record it."
         content.categoryIdentifier = "call.\(call.id)"
         content.userInfo = ["call": call.id]

@@ -52,6 +52,20 @@ import Testing
         #expect(ids(.thisMonth, calls, now: date(2027, 1, 15)) == ["first"])
     }
 
+    @Test func selectionStaysInTheList() {
+        let day = date(2027, 1, 1)
+        let a = call("a", day), b = call("b", day), c = call("c", day)
+        let pick = { (id: String?, list: [MeetingEntry], rows: [MeetingEntry]) in
+            CallList.selection(id, entries: [a, b, c], in: list, visible: rows)
+        }
+        #expect(pick("b", [a, b], [a, b]) == "b")
+        #expect(pick("b", [a, b], [a]) == "b", "in a closed day")
+        #expect(pick("c", [a, b], [a, b]) == "a")
+        #expect(pick("c", [], []) == nil)
+        #expect(pick(nil, [b], [b]) == "b")
+        #expect(pick("new recording", [a], [a]) == "new recording")
+    }
+
     @Test func emptyList() {
         for filter in DateFilter.allCases { #expect(filter.apply([]).isEmpty) }
         #expect(CollapsedDays().visible([]).isEmpty)

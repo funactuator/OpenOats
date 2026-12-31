@@ -5,7 +5,7 @@ import OatsCore
 func notesCommand(_ meeting: String) async throws -> String {
     let folder = meetingStore.folder(id: meeting) ?? MeetingFolder(url: URL(fileURLWithPath: meeting))
     let store = SettingsStore()
-    guard store.load().notes.type != .none else { throw CLIError("No Notes backend is set. Choose one in Settings > AI.") }
+    guard store.load().notes.type != .none else { throw CLIError("Notes are off. Choose a service in Settings > AI.") }
     try Processing.prepareNotes(folder)
     let status = try await Processing.run(folder, options: store.processingOptions())
     if let error = status.lastError { throw CLIError(error) }

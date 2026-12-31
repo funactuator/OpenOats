@@ -28,10 +28,10 @@ struct GeneralTab: View {
                 }
             }
             Picker("Language", selection: model.language) {
-                Text("System (\(SettingsModel.languageName(OatsCore.Settings().meetingLanguage)))").tag("")
+                Text("Same as Mac (\(SettingsModel.languageName(OatsCore.Settings().meetingLanguage)))").tag("")
                 ForEach(model.languages, id: \.self) { Text(SettingsModel.languageName($0)).tag($0) }
             }
-            LabeledContent("Hotkey") {
+            LabeledContent("Shortcut") {
                 HStack {
                     Text(model.recordingHotkey ? "Press a shortcut…" : model.hotkey?.label ?? "Off").foregroundStyle(.secondary)
                     Button(model.recordingHotkey ? "Cancel" : "Change…") {
@@ -41,37 +41,32 @@ struct GeneralTab: View {
                 }
             }
             Section {
-                Toggle("Ask to record when a call starts", isOn: $model.settings.askToRecordCalls)
+                Toggle(isOn: $model.settings.askToRecordCalls) { SettingLabel("Ask to record", "When a call starts.") }
                     .accessibilityIdentifier("settings.askToRecordCalls")
                 ForEach(model.settings.ignoredCallApps, id: \.self) { id in
-                    LabeledContent("Not asking for \(CallApp.named(id)?.name ?? id)") {
+                    LabeledContent("Muted: \(CallApp.named(id)?.name ?? id)") {
                         Button("Ask Again") { model.settings.ignoredCallApps.removeAll { $0 == id } }
                     }
                 }
-            } header: { Text("Meeting detection") } footer: {
-                Text("Asks when Zoom, Teams, FaceTime, Slack, a browser tab or another call app uses your microphone along with your speakers or camera. "
-                    + "A recording started from the prompt stops when the call ends.")
-                    .foregroundStyle(.secondary)
+            } header: { Text("Call alerts") } footer: {
+                Text("Zoom, Teams, FaceTime, Slack, browser and more.").foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Name Meetings after calendar events", isOn: model.calendarTitles)
+                Toggle(isOn: model.calendarTitles) { SettingLabel("Calendar names", "Name calls from your calendar.") }
                     .accessibilityIdentifier("settings.titleFromCalendar")
                 if model.calendarDenied {
-                    LabeledContent("OpenOats isn't allowed to read your calendar.") {
-                        Button("Open System Settings") { NSWorkspace.shared.open(CalendarTitles.privacySettings) }
+                    LabeledContent("Calendar blocked") {
+                        Button("Open Settings") { NSWorkspace.shared.open(CalendarTitles.privacySettings) }
                     }
                 }
             } header: { Text("Calendar") } footer: {
-                Text("Optional. After a recording, OpenOats titles the Meeting after the event you were in, one with other people "
-                    + "or a call link. Your calendar is read on this Mac and isn't sent anywhere.")
-                    .foregroundStyle(.secondary)
+                Text("Your calendar stays on this Mac.").foregroundStyle(.secondary)
             }
             if GoogleOAuthClient.configured { GoogleSection(model: model) }
             Section {
                 TextEditor(text: $model.vocabulary).font(.body).frame(height: 110)
-            } header: { Text("Vocabulary") } footer: {
-                Text("Names and terms, one per line. They fix misheard words in the Transcript when a Notes backend is set.")
-                    .foregroundStyle(.secondary)
+            } header: { Text("Special words") } footer: {
+                Text("Names, one per line. Needs Notes on.").foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -90,20 +85,20 @@ struct GoogleSection: View {
             if google.connected {
                 LabeledContent(google.email ?? "Connected") { Button("Disconnect", action: model.disconnectGoogle) }
             } else if model.googleConnecting != nil {
-                LabeledContent("Finish signing in in your browser…") { Button("Cancel", action: model.cancelGoogle) }
+                LabeledContent("Finish in your browser…") { Button("Cancel", action: model.cancelGoogle) }
             } else {
                 LabeledContent("Google account") { Button("Connect…", action: model.connectGoogle) }
             }
             if let problem = model.googleProblem { Text(problem).foregroundStyle(.secondary) }
-            Toggle("Name Meetings after Google Calendar events", isOn: $model.settings.google.calendarTitles)
+            Toggle(isOn: $model.settings.google.calendarTitles) { SettingLabel("Google names", "Name calls from Google Calendar.") }
                 .disabled(!google.scopes.contains(.calendar))
             if google.connected, !google.scopes.contains(.calendar) {
-                Text("Calendar access wasn't allowed. Disconnect and connect again to allow it.").foregroundStyle(.secondary)
+                Text("Calendar blocked. Disconnect, then connect again.").foregroundStyle(.secondary)
             }
-            Toggle("Copy Meetings to Google Drive", isOn: $model.settings.google.driveCopy)
+            Toggle(isOn: $model.settings.google.driveCopy) { SettingLabel("Copy to Drive", "Your notes, and audio if kept.") }
                 .disabled(!google.scopes.contains(.drive))
             if google.connected, !google.scopes.contains(.drive) {
-                Text("Drive access wasn't allowed. Disconnect and connect again to allow it.").foregroundStyle(.secondary)
+                Text("Drive blocked. Disconnect, then connect again.").foregroundStyle(.secondary)
             }
             if google.copiesToDrive {
                 if let id = google.driveFolderID {
@@ -114,9 +109,7 @@ struct GoogleSection: View {
                 if let problem = model.driveProblem { Text(problem).foregroundStyle(.secondary) }
             }
         } header: { Text("Google account") } footer: {
-            Text("Optional. Event titles come from your primary Google Calendar when a recording stops. Each finished Meeting "
-                + "file, and its audio if kept, is copied to a Drive folder OpenOats creates; OpenOats can't see your other files.")
-                .foregroundStyle(.secondary)
+            Text("OpenOats can't see your other Drive files.").foregroundStyle(.secondary)
         }
     }
 }
@@ -127,15 +120,15 @@ struct AITab: View {
     var body: some View {
         Form {
             BackendSection(
-                title: "Notes backend", offName: "None", presets: Preset<NotesBackendType>.all,
-                footer: "None: the Meeting file has the Transcript only. A cloud Preset sends the Transcript to its server.",
+                title: "Notes", offName: "Off", presets: Preset<NotesBackendType>.all,
+                footer: "Online services get your transcript.",
                 choice: model.choice(\.notes, presets: Preset<NotesBackendType>.all, off: .none, custom: .openAICompatible),
                 config: $model.settings.notes, key: model.apiKey(\.notes), status: model.notesTest, test: model.testNotes
             )
             .accessibilityIdentifier("settings.notesBackend")
             BackendSection(
-                title: "Transcription backend", offName: "On-device", presets: Preset<TranscriptionBackendType>.all,
-                footer: "On-device: audio never leaves this Mac. A cloud Preset uploads the audio to its server.",
+                title: "Speech to text", offName: "This Mac", presets: Preset<TranscriptionBackendType>.all,
+                footer: "This Mac keeps your audio private.",
                 choice: model.choice(\.transcription, presets: Preset<TranscriptionBackendType>.all, off: .onDevice, custom: .openAIStyle),
                 config: $model.settings.transcription, key: model.apiKey(\.transcription), status: model.transcriptionTest,
                 test: model.testTranscription
@@ -157,15 +150,15 @@ struct BackendSection<Kind: Codable & Sendable & Hashable>: View {
 
     var body: some View {
         Section {
-            Picker("Backend", selection: $choice) {
+            Picker("Service", selection: $choice) {
                 Text(offName).tag("")
                 ForEach(presets, id: \.name) { Text($0.name).tag($0.name) }
-                Text("Custom server").tag("custom")
+                Text("Own server").tag("custom")
             }
             if !choice.isEmpty {
                 let preset = presets.first { $0.name == choice }
                 TextField("Address", text: $config.address.orEmpty, prompt: Text(preset?.address ?? "http://localhost:8000/v1"))
-                TextField("Model", text: $config.model.orEmpty, prompt: Text(preset?.model ?? "Server default"))
+                TextField("Model", text: $config.model.orEmpty, prompt: Text(preset?.model ?? "Automatic"))
                 if preset?.needsKey ?? true { KeyField(key: $key) }
                 HStack {
                     Button("Test", action: test)
@@ -183,7 +176,7 @@ struct KeyField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        SecureField("API key", text: Binding { draft ?? key } set: { draft = $0 })
+        SecureField("Key", text: Binding { draft ?? key } set: { draft = $0 })
             .focused($focused)
             .onSubmit(save)
             .onChange(of: focused) { if !focused { save() } }
@@ -200,31 +193,56 @@ struct KeyField: View {
     }
 }
 
+/// A setting's name with a small line under it.
+struct SettingLabel: View {
+    let title: String, help: String
+
+    init(_ title: String, _ help: String) { self.title = title; self.help = help }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(help).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct AdvancedTab: View {
     @ObservedObject var model: SettingsModel
+    @State private var resetting = false
 
     var body: some View {
         Form {
-            Section("Notes prompt") {
-                TextEditor(text: model.notesPrompt).font(.body.monospaced()).frame(minHeight: 240)
-                Button("Reset to Default") { model.settings.notesPrompt = nil }.disabled(model.settings.notesPrompt == nil)
-            }
-            Toggle("Delete audio after Processing", isOn: $model.settings.deleteAudioAfterProcessing)
             Section {
-                Picker("Echo cleaner", selection: $model.settings.echoCleaner) {
-                    ForEach(EchoCleaner.allCases, id: \.self) { Text($0.installed ? $0.name : "\($0.name), not in this build").tag($0) }
+                TextEditor(text: model.notesPrompt).font(.body.monospaced()).frame(minHeight: 240)
+                Button("Reset") { resetting = true }.disabled(model.settings.notesPrompt == nil)
+                    .confirmationDialog("Reset instructions?", isPresented: $resetting) {
+                        Button("Reset", role: .destructive) { model.settings.notesPrompt = nil }
+                    } message: {
+                        Text("Your text will be lost.")
+                    }
+            } header: { Text("Notes instructions") } footer: {
+                Text("Tells the AI how to write notes.").foregroundStyle(.secondary)
+            }
+            Toggle(isOn: $model.settings.deleteAudioAfterProcessing) {
+                VStack(alignment: .leading, spacing: 2) {
+                    SettingLabel("Delete audio", "After the notes are ready.")
+                    Label("Deleted for good. No playback.", systemImage: "exclamationmark.triangle")
+                        .labelStyle(.titleAndIcon).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Picker("Remove echo", selection: $model.settings.echoCleaner) {
+                    ForEach(EchoCleaner.allCases, id: \.self) { Text($0.installed ? $0.name : "\($0.name), not available").tag($0) }
                 }
                 .accessibilityIdentifier("settings.echoCleaner")
             } footer: {
-                Text("Takes the other side's echo out of your voice when you play a Meeting. After a change, a Meeting gets a new "
-                    + "clean copy the next time you open it. The recording and the older copies stay.")
-                    .foregroundStyle(.secondary)
+                Text("Cleans your voice. The recording stays.").foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Share anonymous usage stats", isOn: $model.settings.shareUsage)
+                Toggle("Share usage data", isOn: $model.settings.shareUsage)
             } footer: {
-                Text("How many Meetings are recorded, how long they are and their language, with your Mac's language and region "
-                    + "and a random ID. Never audio, text, titles or names.")
+                Text("Call count, length and language, your Mac's language and region, and a random ID. Never audio, text or names.")
                     .foregroundStyle(.secondary)
             }
         }

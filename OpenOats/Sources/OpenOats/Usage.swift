@@ -2,7 +2,7 @@ import Foundation
 
 /// Anonymous usage counts, sent to OpenOats' PostHog project: a random ID made on this Mac, the app version, the Mac's
 /// language and region settings, and for each recording its length and language. Never audio, text, titles, names or
-/// accounts; the project discards IP addresses. "Share anonymous usage stats" in Settings › Advanced turns it off.
+/// accounts; the project discards IP addresses. "Share usage data" in Settings › Advanced turns it off.
 @MainActor
 enum Usage {
     static func send(_ event: String, _ properties: [String: Any] = [:]) {

@@ -67,7 +67,7 @@ public enum ProcessingError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .noTracks: "This Meeting has no audio to transcribe."
+        case .noTracks: "This call has no audio to transcribe."
         case let .unreadableAudio(name): "Couldn't read the audio file \(name)."
         }
     }

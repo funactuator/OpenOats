@@ -89,13 +89,15 @@ extension MeetingStore {
         return entry.folder == nil ? written?.url.path ?? entry.id : entry.id
     }
 
-    /// Removes the Meeting file and the Meeting folder with its audio. Throws `MeetingError.busy` while the Meeting
-    /// is being recorded or processed.
-    public func delete(_ entry: MeetingEntry) throws {
+    /// Moves the Meeting file and the Meeting folder with its audio to the Trash. Throws `MeetingError.busy` while the
+    /// Meeting is being recorded or processed, and removes nothing where there is no Trash (some network disks).
+    /// `trash` is for tests, which must not fill the owner's Trash.
+    public func delete(_ entry: MeetingEntry,
+                       trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let lock = try entry.folder.flatMap { FileManager.default.fileExists(atPath: $0.url.path) ? try $0.lock() : nil }
         defer { withExtendedLifetime(lock) {} }
-        if let file = entry.meetingFile, FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
-        if let folder = entry.folder { try FileManager.default.removeItem(at: folder.url) }
+        if let file = entry.meetingFile, FileManager.default.fileExists(atPath: file.path) { try trash(file) }
+        if let folder = entry.folder { try trash(folder.url) }
     }
 }
 

@@ -13,21 +13,21 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 0) {
             OatMark(size: 44).padding(.bottom, Theme.s4)
             Text("Welcome to OpenOats").font(Theme.display).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-            Text("OpenOats records your meetings and writes a Meeting file to your notes folder. By default everything stays on this Mac.")
+            Text("OpenOats records your calls and writes each one to a file in your notes folder. By default everything stays on this Mac.")
                 .font(Theme.ui).foregroundStyle(Theme.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .padding(.top, Theme.s2).padding(.bottom, Theme.s5)
             VStack(spacing: 0) {
                 step(1, "Microphone", model.mic == .denied ? "Allow OpenOats in System Settings › Privacy & Security › Microphone." : "Records You, on the Mic track.",
                      done: model.mic == .authorized, button: "Allow", action: model.requestMic)
                 Theme.line.frame(height: 1).padding(.leading, 56)
-                step(2, "System audio", model.systemAudio.flatMap { $0.isEmpty ? nil : $0 } ?? "Records Them, from your meeting app, on the System track.",
+                step(2, "System audio", model.systemAudio.flatMap { $0.isEmpty ? nil : $0 } ?? "Records Them, from your call app, on the System track.",
                      done: model.systemAudio == "", button: model.systemAudio == nil ? "Allow" : "Try Again", action: model.requestSystemAudio)
                 Theme.line.frame(height: 1).padding(.leading, 56)
                 step(3, "Notes folder", model.settings.notesFolder.path(percentEncoded: false), done: false, button: "Choose…",
                      action: model.chooseNotesFolder)
                 Theme.line.frame(height: 1).padding(.leading, 56)
                 step(4, "Calendar (optional)", model.calendarDenied ? "Allow OpenOats in System Settings › Privacy & Security › Calendars."
-                        : "Names each Meeting after the calendar event it happened in.",
+                        : "Names each call after the calendar event it happened in.",
                      done: model.settings.titleFromCalendar == true && model.calendarAllowed, button: model.calendarDenied ? "Open Settings" : "Allow") {
                     if model.calendarDenied { NSWorkspace.shared.open(CalendarTitles.privacySettings) } else { model.setCalendarTitles(true) }
                 }

@@ -8,9 +8,9 @@ public enum EchoCleaner: String, Codable, Sendable, CaseIterable {
 
     public var name: String {
         switch self {
-        case .google: "Google (WebRTC AEC3)"
-        case .localVQE13: "LocalVQE 1.3 (default)"
-        case .localVQE14: "LocalVQE 1.4 (small)"
+        case .google: "Google"
+        case .localVQE13: "Standard"
+        case .localVQE14: "Small"
         }
     }
 

@@ -130,15 +130,32 @@ import Testing
         #expect(ws.meetingFiles.map(\.lastPathComponent) == ["\(ws.datePrefix)-meeting.md"])
     }
 
-    @Test func deleteRemovesMeetingFileAndFolder() async throws {
+    @Test func deleteMovesMeetingFileAndFolderToTheTrash() async throws {
         let folder = try ws.recordedMeeting()
         try await run(folder)
         _ = try writeNote("2026-04-01-1302-closing-and-sign-off.md", legacy)
 
-        for entry in ws.store.entries(notesFolder: ws.notesFolder) { try ws.store.delete(entry) }
+        let bin = ws.root.appendingPathComponent("trash")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for entry in ws.store.entries(notesFolder: ws.notesFolder) {
+            try ws.store.delete(entry) { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+        }
+        let kept = try FileManager.default.contentsOfDirectory(atPath: bin.path)
+        #expect(kept.count == 3 && kept.contains(folder.id))
+        #expect(FileManager.default.fileExists(atPath: bin.appendingPathComponent("\(folder.id)/mic.m4a").path))
         #expect(ws.meetingFiles.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: folder.url.path))
         #expect(ws.store.entries(notesFolder: ws.notesFolder).isEmpty)
+    }
+
+    @Test func deleteRemovesNothingWithoutATrash() async throws {
+        let folder = try ws.recordedMeeting()
+        try await run(folder)
+        let entry = try #require(ws.store.entries(notesFolder: ws.notesFolder).first)
+
+        #expect(throws: CocoaError.self) { try ws.store.delete(entry) { _ in throw CocoaError(.featureUnsupported) } }
+        #expect(ws.meetingFiles.count == 1)
+        #expect(FileManager.default.fileExists(atPath: folder.url.path))
     }
 
     @Test func locatesKeptAudio() async throws {

@@ -24,7 +24,7 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
     public var title: String?
     /// The people in the call ("Ravi, Meera +3"), which names the Meeting when it has no `title`.
     public var people: String?
-    /// Set when the Meeting finished with "Copy Meetings to Google Drive" on; nil means it isn't copied.
+    /// Set when the Meeting finished with "Copy to Drive" on; nil means it isn't copied.
     public var drive: DriveCopy?
 
     public init(state: State, startedAt: Date, language: String? = nil) {
@@ -71,7 +71,7 @@ public struct DriveUpload: Sendable, Equatable {
 public enum MeetingError: LocalizedError {
     case busy
 
-    public var errorDescription: String? { "This Meeting is being recorded or processed by another OpenOats." }
+    public var errorDescription: String? { "This call is being recorded or processed by another OpenOats." }
 }
 
 /// An exclusive `flock` on a Meeting folder, held by whoever records or processes it. The system drops it when the

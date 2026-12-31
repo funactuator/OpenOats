@@ -41,10 +41,10 @@ struct MeetingsWindow: View {
     var body: some View {
         // A narrow window has no room for three columns: the list's title then picks the folder.
         GeometryReader { window in
-            let wide = window.size.width >= 860
+            let wide = window.size.width >= 880
             HStack(spacing: 0) {
                 if wide {
-                    folderColumn.frame(width: 168).background(Theme.sidebar)
+                    folderColumn.frame(width: 188).background(Theme.sidebar)
                     Theme.line.frame(width: 1)
                 }
                 listColumn(wide: wide).frame(width: 272)
@@ -69,11 +69,12 @@ struct MeetingsWindow: View {
             let store = model.store, folder = notesFolder
             loader.modelChanged({ [model] in Self.inputs(model) }) { [store, folder] in store.entries(notesFolder: folder) }
         }
+        .onChange(of: ListScope(place: place, range: range, searching: searching, book: book)) { keepSelectionInList() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
-        .confirmationDialog("Delete this Meeting?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
-            Button("Delete", role: .destructive) { if let entry = deleting { perform { try model.store.delete(entry) } } }
+        .confirmationDialog("Delete “\(deleting?.title ?? "")”?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
+            Button("Move to Trash", role: .destructive) { if let entry = deleting { perform { try model.store.delete(entry) } } }
         } message: {
-            Text("The Meeting file and its audio are deleted.")
+            Text("It goes to Trash.")
         }
         .alert(problem ?? "", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {}
     }
@@ -88,7 +89,7 @@ struct MeetingsWindow: View {
                     folderItem(.noFolder, "No folder", "tray")
                     Color.clear.frame(height: Theme.s3)
                     ForEach(sortedFolders) { folder in
-                        folderItem(.folder(folder.id), folder.name, "folder")
+                        folderItem(.folder(folder.id), folder.name, "folder", menu: folder)
                             .contextMenu { folderMenu(folder) }
                     }
                 }
@@ -108,15 +109,31 @@ struct MeetingsWindow: View {
 
     private var sortedFolders: [FolderBook.Folder] { book.sections([]).folders.map(\.folder) }
 
-    private func folderItem(_ item: FolderBook.Place, _ name: String, _ symbol: String) -> some View {
+    private func folderItem(_ item: FolderBook.Place, _ name: String, _ symbol: String, menu: FolderBook.Folder? = nil) -> some View {
         let on = !searching && place == item
         let key = String(describing: item)
+        let count = book.meetings(in: item, of: entries).count
         let button = Button { show(item) } label: {
-            FolderItem(name: name, symbol: symbol, count: book.meetings(in: item, of: entries).count, on: on)
+            FolderItem(name: name, symbol: symbol, count: count, on: on, hasMenu: menu != nil)
         }
         .buttonStyle(.plain)
-        .overlay { DropRing(on: dropTarget == key) }
         .accessibilityAddTraits(on ? .isSelected : [])
+        // Over the row, not in it: a menu inside a button's label gets no clicks.
+        .overlay(alignment: .trailing) {
+            if let menu {
+                HStack(spacing: Theme.s2) {
+                    Menu { folderMenu(menu) } label: {
+                        Image(systemName: "ellipsis").foregroundStyle(Theme.ink2)
+                            .frame(width: FolderItem.menuWidth, height: 30).contentShape(Rectangle())
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("Rename or remove").accessibilityLabel("Actions for folder \(name)")
+                    Text("\(count)").font(Theme.meta).monospacedDigit().hidden()
+                }
+                .padding(.trailing, Theme.s2)
+            }
+        }
+        .overlay { DropRing(on: dropTarget == key) }
         // "All calls" takes no drop: it says nothing about a folder.
         return Group {
             switch item {
@@ -173,6 +190,11 @@ struct MeetingsWindow: View {
                         Divider()
                         ForEach(sortedFolders) { folder in Button(folder.name) { show(.folder(folder.id)) } }
                         Button("New Folder…") { ask(.new(moving: nil)) }.disabled(folderProblem != nil)
+                        // No folder column here, so the open folder's own actions are in this menu.
+                        if !searching, case let .folder(id) = place, let folder = book.folder(id) {
+                            Divider()
+                            folderMenu(folder)
+                        }
                     }
                     .menuStyle(.borderlessButton).font(Theme.heading).fixedSize()
                 }
@@ -199,7 +221,7 @@ struct MeetingsWindow: View {
                     .font(Theme.meta).foregroundStyle(Theme.ink3).lineLimit(2)
                     .padding(.horizontal, Theme.s4).padding(.bottom, Theme.s2)
             }
-            callList
+            callList(wide: wide)
         }
         .background(Theme.sidebar)
         .accessibilityElement(children: .contain)
@@ -218,11 +240,11 @@ struct MeetingsWindow: View {
                 }
             }
         } message: {
-            Text("Only the grouping is removed. Its Meetings and files stay.")
+            Text("Only the grouping is removed. Its calls and files stay.")
         }
     }
 
-    private var callList: some View {
+    private func callList(wide: Bool) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.s2) {
@@ -279,7 +301,7 @@ struct MeetingsWindow: View {
         .overlay(alignment: .top) {
             if shown.isEmpty {
                 VStack(spacing: Theme.s3) {
-                    Text(emptyText).font(Theme.meta).foregroundStyle(Theme.ink3).multilineTextAlignment(.center)
+                    Text(emptyText(wide: wide)).font(Theme.meta).foregroundStyle(Theme.ink3).multilineTextAlignment(.center)
                     if hiddenByDate {
                         Button("Show All Time") { range = .all }.buttonStyle(PillButtonStyle(filled: false))
                     }
@@ -292,8 +314,8 @@ struct MeetingsWindow: View {
     /// The date filter is why the list is empty.
     private var hiddenByDate: Bool { range != .all && shown.isEmpty && !unfiltered.isEmpty }
 
-    private var emptyText: String {
-        if entries.isEmpty { return "Your Meetings will appear here." }
+    private func emptyText(wide: Bool) -> String {
+        if entries.isEmpty { return "Your calls will appear here." }
         if hiddenByDate {
             let when = range.label.lowercased()
             if searching { return "No call or folder named “\(query)” \(when)." }
@@ -304,7 +326,8 @@ struct MeetingsWindow: View {
             }
         }
         if searching { return "No call or folder is named “\(query)”." }
-        return place == .noFolder ? "Every call is in a folder." : "No calls here yet. Drag a call onto this folder."
+        if place == .noFolder { return "Every call is in a folder." }
+        return wide ? "No calls here yet. Drag a call onto this folder." : "No calls here yet.\n\nIn All calls, right-click a call."
     }
 
     /// A newly selected Meeting that the list doesn't show (a new recording, a notification) brings up "All calls",
@@ -317,6 +340,23 @@ struct MeetingsWindow: View {
             if range.apply([entry]).isEmpty { range = .all }
         }
         if !searching, collapsed.contains(entry.date) { collapsed.set(false, [entry.date]) }
+    }
+
+    /// What decides which calls the list holds, apart from the calls themselves and the words of a search.
+    private struct ListScope: Equatable {
+        let place: FolderBook.Place
+        let range: DateFilter
+        let searching: Bool
+        let book: FolderBook
+    }
+
+    /// The right side never shows a call that isn't in the list. Typing a search doesn't switch calls.
+    private func keepSelectionInList() {
+        guard !searching else { return }
+        let next = CallList.selection(model.selection, entries: entries, in: shown, visible: rows)
+        guard next != model.selection else { return }
+        renaming = nil
+        model.selection = next
     }
 
     /// The selected Meeting, only while its row is on screen: keys don't act on a hidden row.
@@ -540,7 +580,7 @@ struct MeetingsWindow: View {
             .id(entry.id)
             .transition(.opacity)
         } else {
-            Text("Select a Meeting").font(Theme.ui).foregroundStyle(Theme.ink3)
+            Text("Select a call").font(Theme.ui).foregroundStyle(Theme.ink3)
         }
     }
 
@@ -795,7 +835,7 @@ struct MeetingDetail<Actions: View>: View {
 
     private var calendarTip: some View {
         HStack(spacing: Theme.s3) {
-            Label("Name Meetings after your calendar events?", systemImage: "calendar").foregroundStyle(Theme.ink2)
+            Label("Name calls after your calendar events?", systemImage: "calendar").foregroundStyle(Theme.ink2)
             Button("Turn On") { withAnimation(Theme.gentle) { settings.setCalendarTitles(true) } }
                 .foregroundStyle(Theme.accent).fontWeight(.medium)
             Button("Not Now") { withAnimation(Theme.gentle) { settings.setCalendarTitles(false) } }
@@ -817,10 +857,10 @@ struct MeetingDetail<Actions: View>: View {
             }
         case .interrupted:
             Notice(tint: Theme.interrupted, symbol: "bolt.horizontal.circle", title: "Interrupted",
-                   detail: "The recording ended without Stop, so the end of this Meeting may be missing.") { EmptyView() }
+                   detail: "The recording ended without Stop, so the end of this call may be missing.") { EmptyView() }
         case .processing where file != nil:
             Notice(tint: Theme.accent, symbol: "circle.dotted.circle", title: "Processing",
-                   detail: "This Meeting file is replaced when Processing finishes.") { EmptyView() }
+                   detail: "This text is replaced when Processing finishes.") { EmptyView() }
         default: EmptyView()
         }
     }
@@ -833,19 +873,19 @@ struct MeetingDetail<Actions: View>: View {
                     .background(Circle().fill(Theme.recording.opacity(0.15)).frame(width: 32, height: 32))
                     .padding(.bottom, Theme.s2)
                 Text(entry.date, style: .timer).font(Theme.clock).foregroundStyle(Theme.ink)
-                Text("Recording. The Meeting file appears here after you stop.").font(Theme.ui).foregroundStyle(Theme.ink2)
+                Text("Recording. The call's text appears here after you stop.").font(Theme.ui).foregroundStyle(Theme.ink2)
                 if recording {
                     Button("Stop Recording", action: stop).buttonStyle(PillButtonStyle(tint: Theme.recording)).padding(.top, Theme.s2)
                 }
             case .processing:
                 ProcessingBar(running: true).frame(width: 160).padding(.bottom, Theme.s2)
                 Text("Processing").font(Theme.display).foregroundStyle(Theme.ink)
-                Text("Transcribing the Mic and System tracks. The Meeting file appears here when it's ready.")
+                Text("Transcribing the Mic and System tracks. The call's text appears here when it's ready.")
                     .font(Theme.ui).foregroundStyle(Theme.ink2)
             case .needsAttention:
-                Text("No Meeting file yet. Retry picks up where Processing stopped.").font(Theme.ui).foregroundStyle(Theme.ink3)
+                Text("No text yet. Retry picks up where Processing stopped.").font(Theme.ui).foregroundStyle(Theme.ink3)
             default:
-                Text("The Meeting file isn't in your notes folder.").font(Theme.ui).foregroundStyle(Theme.ink3)
+                Text("This call's file isn't in your notes folder.").font(Theme.ui).foregroundStyle(Theme.ink3)
             }
         }
         .multilineTextAlignment(.center)
@@ -859,14 +899,14 @@ struct MeetingDetail<Actions: View>: View {
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
             }
-            .help("Copy the Meeting file").accessibilityLabel(copied ? "Copied" : "Copy the Meeting file")
+            .help("Copy the call's text").accessibilityLabel(copied ? "Copied" : "Copy the call's text")
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(entry.meetingFile == nil)
             Button { entry.meetingFile.map { _ = NSWorkspace.shared.open($0) } } label: { Image(systemName: "square.and.pencil") }
                 .help("Open in Editor").accessibilityLabel("Open in Editor")
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(entry.meetingFile == nil)
-            Button { entry.meetingFile.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) } } label: { Image(systemName: "folder") }
+            Button { entry.meetingFile.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) } } label: { Image(systemName: "arrow.up.right.square") }
                 .help("Show in Finder").accessibilityLabel("Show in Finder")
                 .disabled(entry.meetingFile == nil)
             Menu { actions() } label: { Image(systemName: "ellipsis") }
@@ -921,7 +961,7 @@ struct EmptyMeetings: View {
     var body: some View {
         VStack(spacing: Theme.s4) {
             OatMark(size: 56).padding(.bottom, Theme.s2)
-            Text("No Meetings yet").font(Theme.display).foregroundStyle(Theme.ink)
+            Text("No calls yet").font(Theme.display).foregroundStyle(Theme.ink)
             Text("Start recording from the menu bar, or drop an audio file anywhere in this window to import it.")
                 .font(Theme.ui).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: 320)
             if let start {
@@ -949,7 +989,7 @@ struct DropTarget: View {
                 Image(systemName: "arrow.down.to.line").font(.system(size: 28, weight: .medium)).foregroundStyle(Theme.accent)
                     .frame(width: 64, height: 64).background(Circle().fill(Theme.accent.opacity(0.12)))
                 Text("Drop to import").font(Theme.display).foregroundStyle(Theme.ink)
-                Text("One audio file becomes a new Meeting.").font(Theme.ui).foregroundStyle(Theme.ink2)
+                Text("One audio file becomes a new call.").font(Theme.ui).foregroundStyle(Theme.ink2)
             }
         }
         .ignoresSafeArea()

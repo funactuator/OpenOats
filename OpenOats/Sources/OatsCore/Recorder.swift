@@ -344,12 +344,12 @@ public struct RecoveredMeeting: Sendable, Equatable {
     public var startedAt: Date
     public var duration: TimeInterval
 
-    /// Notification text, e.g. "Recovered your 10:02 meeting, 1h 12m".
+    /// Notification text, e.g. "Recovered your 10:02 call, 1h 12m".
     public var message: String {
         let f = DateComponentsFormatter()
         f.unitsStyle = .abbreviated
         f.allowedUnits = duration < 60 ? [.second] : [.hour, .minute]
-        return "Recovered your \(startedAt.formatted(date: .omitted, time: .shortened)) meeting, \(f.string(from: duration) ?? "")"
+        return "Recovered your \(startedAt.formatted(date: .omitted, time: .shortened)) call, \(f.string(from: duration) ?? "")"
     }
 }
 
